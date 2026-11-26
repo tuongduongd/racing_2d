@@ -34,6 +34,7 @@ namespace RacingGame
         [SerializeField] private PoliceChaseController policeController;
 
         [Header("Race Settings")]
+        [SerializeField] private GameModeType selectedMode = GameModeType.ClassicRace;
         [SerializeField] private int aiOpponentCount = 4;
         [SerializeField] private int totalLaps = 3;
         [SerializeField] private float countdownDuration = 3f;
@@ -74,6 +75,9 @@ namespace RacingGame
         private GameBalanceConfig _balanceConfig;
 
         private RaceStateBase _currentState;
+        private IRaceModeRule _activeModeRule;
+        private ClassicRaceModeRule _classicModeRule;
+        private WantedPursuitModeRule _wantedModeRule;
         private bool _prizeAwardedForCurrentRace;
         private int _lastPrizeEarned;
         private int _lastFinishPosition;
@@ -109,6 +113,8 @@ namespace RacingGame
         public bool HasSavedMidRace => EnsureMidRaceSaveService().HasSavedRace();
 
         public GameFlowState CurrentFlowState => _currentState != null ? _currentState.StateType : GameFlowState.MainMenu;
+        public GameModeType SelectedMode => selectedMode;
+        public IRaceModeRule ActiveModeRule => EnsureActiveModeRule();
         public DifficultyLevel Difficulty => difficulty;
         public int TotalLaps => totalLaps;
         public int LastPrizeEarned => _lastPrizeEarned;
@@ -226,6 +232,8 @@ namespace RacingGame
             EnsurePoliceSetup();
             ApplyActiveMapSettings();
             obstacleSystem.SpawnObstacles(track);
+            EnsureActiveModeRule().Initialize(this, track, playerCar);
+            SyncActivePoliceCars();
 
             BindSystemEvents();
             if (raceHud != null) raceHud.Bind(this, playerCar, lapManager, track);
@@ -439,6 +447,76 @@ namespace RacingGame
             }
         }
 
+        public void SetGameMode(GameModeType mode)
+        {
+            selectedMode = mode;
+            _activeModeRule = ResolveModeRule(mode);
+            _activeModeRule.Initialize(this, track, playerCar);
+            SyncActivePoliceCars();
+        }
+
+        private IRaceModeRule ResolveModeRule(GameModeType mode)
+        {
+            return mode == GameModeType.WantedPursuit
+                ? (_wantedModeRule ??= new WantedPursuitModeRule())
+                : (_classicModeRule ??= new ClassicRaceModeRule());
+        }
+
+        private IRaceModeRule EnsureActiveModeRule()
+        {
+            if (_activeModeRule == null || _activeModeRule.ModeType != selectedMode)
+            {
+                _activeModeRule = ResolveModeRule(selectedMode);
+                _activeModeRule.Initialize(this, track, playerCar);
+            }
+            return _activeModeRule;
+        }
+
+        public void SyncActivePoliceCars()
+        {
+            if (policeController == null) return;
+
+            bool changed = false;
+            IReadOnlyList<Car> pooled = policeController.PooledPoliceCars;
+            IReadOnlyList<Car> active = policeController.ActivePoliceCars;
+
+            for (int i = 0; i < pooled.Count; i++)
+            {
+                Car cop = pooled[i];
+                if (cop == null) continue;
+                bool shouldBeInRace = cop.gameObject.activeSelf && ContainsCar(active, cop);
+                if (!shouldBeInRace && _allCars.Remove(cop))
+                {
+                    changed = true;
+                }
+            }
+
+            for (int i = 0; i < active.Count; i++)
+            {
+                Car cop = active[i];
+                if (cop != null && cop.gameObject.activeSelf && !_allCars.Contains(cop))
+                {
+                    _allCars.Add(cop);
+                    changed = true;
+                }
+            }
+
+            if (changed && roadRenderer != null)
+            {
+                roadRenderer.SetSceneReferences(Camera.main, track, playerCar, _allCars);
+            }
+        }
+
+        private static bool ContainsCar(IReadOnlyList<Car> list, Car target)
+        {
+            if (list == null || target == null) return false;
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (list[i] == target) return true;
+            }
+            return false;
+        }
+
         public void StartRace()
         {
             ResumeGame();
@@ -447,6 +525,8 @@ namespace RacingGame
             if (skinManager != null) skinManager.ApplyToCar(playerCar);
             ApplyDifficultyToAI();
             if (lapManager != null) lapManager.SetTotalLaps(totalLaps);
+            EnsureActiveModeRule().Initialize(this, track, playerCar);
+            SyncActivePoliceCars();
             if (raceHud != null) raceHud.RebuildMinimapTexture();
             _prizeAwardedForCurrentRace = false;
             _lastPrizeEarned = 0;
@@ -865,6 +945,8 @@ namespace RacingGame
             }
 
             if (lapManager != null) lapManager.ResetRace();
+            EnsureActiveModeRule().Reset();
+            SyncActivePoliceCars();
             if (raceHud != null) raceHud.ClearMessage();
         }
 
@@ -913,26 +995,44 @@ namespace RacingGame
             {
                 lapManager.Tick(dt);
             }
+
+            EnsureActiveModeRule().Tick(dt);
         }
 
         public bool IsPlayerFinished()
         {
-            if (lapManager == null || playerCar == null) return false;
-            RacerProgress p = lapManager.GetProgress(playerCar);
-            return p != null && p.IsFinished;
+            return EnsureActiveModeRule().IsRaceEnded;
         }
 
         public void RecordPlayerRaceFinish()
         {
-            if (_prizeAwardedForCurrentRace || lapManager == null || playerCar == null) return;
+            if (_prizeAwardedForCurrentRace || playerCar == null) return;
+
+            IRaceModeRule activeRule = EnsureActiveModeRule();
+            TrackDefinition activeMap = mapManager != null ? mapManager.SelectedMap : null;
+            float rewardMult = activeMap != null ? activeMap.RewardMultiplier : 1.0f;
+
+            if (activeRule.ModeType != GameModeType.ClassicRace)
+            {
+                _prizeAwardedForCurrentRace = true;
+                _lastFinishPosition = activeRule.IsPlayerVictory ? 1 : 0;
+                _lastPrizeEarned = activeRule.CalculateRewardMoney(rewardMult);
+                if (_upgradeSystem != null)
+                {
+                    _upgradeSystem.AddMoney(_lastPrizeEarned);
+                    _upgradeSystem.Save();
+                }
+                EnsureMidRaceSaveService().ClearSavedRace();
+                return;
+            }
+
+            if (lapManager == null) return;
 
             RacerProgress p = lapManager.GetProgress(playerCar);
             if (p == null) return;
 
             _prizeAwardedForCurrentRace = true;
             _lastFinishPosition = p.IsFinished ? p.FinishPosition : lapManager.GetPosition(playerCar);
-            TrackDefinition activeMap = mapManager != null ? mapManager.SelectedMap : null;
-            float rewardMult = activeMap != null ? activeMap.RewardMultiplier : 1.0f;
             _lastPrizeEarned = _upgradeSystem != null
                 ? _upgradeSystem.AwardRaceResult(_lastFinishPosition, p.FinishTime, rewardMult)
                 : 0;

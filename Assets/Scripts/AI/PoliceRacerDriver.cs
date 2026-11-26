@@ -25,10 +25,12 @@ namespace RacingGame
         private Car _targetPlayer;
         private float _stuckTimer;
         private bool _chaseActive = true;
+        private float _preferredFlankSide;
 
         public override bool UsesAiOffRoadRecovery => true;
         public Car TargetPlayer => _targetPlayer;
         public int TargetWaypointIndex => targetWaypoint;
+        public float InterceptRangeMeters => interceptRangeMeters;
         public bool IsChaseActive
         {
             get => _chaseActive;
@@ -45,6 +47,12 @@ namespace RacingGame
             SetDriverName(officerName);
             _targetPlayer = targetPlayer;
             _chaseActive = true;
+        }
+
+        public void ApplyWaveTuning(float newInterceptRangeMeters, float preferredFlankSide = 0f)
+        {
+            interceptRangeMeters = Mathf.Max(10f, newInterceptRangeMeters);
+            _preferredFlankSide = preferredFlankSide;
         }
 
         public void SetTargetPlayer(Car targetPlayer)
@@ -113,14 +121,17 @@ namespace RacingGame
                 {
                     float blend = Mathf.Clamp01(1f - (absDz / interceptRangeMeters));
                     // Áp sát cạnh xe người chơi (co giãn khoảng hở theo độ rộng làn 2-6 làn)
-                    float sideSign = car.LateralOffset >= _targetPlayer.LateralOffset ? 1f : -1f;
+                    float sideSign = Mathf.Abs(_preferredFlankSide) > 0.1f
+                        ? Mathf.Sign(_preferredFlankSide)
+                        : (car.LateralOffset >= _targetPlayer.LateralOffset ? 1f : -1f);
                     float laneGap = Mathf.Clamp(track.LaneWidth * 0.35f, 1.1f, 1.8f);
                     float desiredSideOffset = _targetPlayer.LateralOffset + sideSign * laneGap;
                     targetLateral = Mathf.Lerp(0f, desiredSideOffset, blend);
 
                     float dLat = Mathf.Abs(_targetPlayer.LateralOffset - car.LateralOffset);
                     float scaledStrikeLat = Mathf.Clamp(strikeRangeLateral * (track.LaneWidth / 4f), 2.2f, 4.4f);
-                    if (absDz <= strikeRangeLongitudinal && dLat <= scaledStrikeLat && car.CanKick)
+                    if (absDz <= strikeRangeLongitudinal && dLat <= scaledStrikeLat && car.CanKick &&
+                        _targetPlayer.Physics.Speed > WantedPursuitModeRule.DefaultBustSpeedThreshold)
                     {
                         shouldKick = true;
                     }
