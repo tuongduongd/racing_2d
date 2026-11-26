@@ -23,9 +23,11 @@ namespace RacingGame
         private AudioSource _engineSource;
         private AudioSource _sfxSource;
         private AudioSource _bgmSource;
+        private AudioSource _sirenSource;
 
         private AudioClip _engineClip;
         private AudioClip _bgmClip;
+        private AudioClip _policeSirenClip;
         private AudioClip _beepLowClip;
         private AudioClip _beepHighClip;
         private AudioClip _checkpointClip;
@@ -39,12 +41,16 @@ namespace RacingGame
 
         private float _lastCollisionSoundTime;
         private bool _bgmRequested;
+        private bool _sirenRequested;
 
         public bool IsMuted => isMuted;
         public float BgmVolume => bgmVolume;
         public float SfxVolume => sfxVolume;
         public AudioClip BgmClip => _bgmClip;
+        public AudioClip PoliceSirenClip => _policeSirenClip;
         public bool IsBgmPlaying => _bgmSource != null && _bgmSource.isPlaying;
+        public bool IsPoliceSirenPlaying => _sirenSource != null && _sirenSource.isPlaying;
+        public bool IsPoliceSirenRequested => _sirenRequested && !isMuted;
 
         private void Awake()
         {
@@ -58,6 +64,7 @@ namespace RacingGame
         {
             DestroyClip(ref _engineClip);
             DestroyClip(ref _bgmClip);
+            DestroyClip(ref _policeSirenClip);
             DestroyClip(ref _beepLowClip);
             DestroyClip(ref _beepHighClip);
             DestroyClip(ref _checkpointClip);
@@ -125,7 +132,27 @@ namespace RacingGame
             {
                 _sfxSource.volume = masterVolume * sfxVolume;
             }
+            if (_sirenSource != null)
+            {
+                _sirenSource.volume = masterVolume * sfxVolume * 0.18f;
+            }
             SavePreferences();
+        }
+
+        public void SetPoliceSirenActive(bool active)
+        {
+            _sirenRequested = active;
+            if (_sirenSource == null) return;
+
+            if (active && !isMuted && sfxVolume > 0.001f)
+            {
+                _sirenSource.volume = masterVolume * sfxVolume * 0.18f;
+                if (!_sirenSource.isPlaying) _sirenSource.Play();
+            }
+            else
+            {
+                if (_sirenSource.isPlaying) _sirenSource.Stop();
+            }
         }
 
         public void SetEngineActive(bool active)
@@ -230,6 +257,19 @@ namespace RacingGame
                     _bgmSource.Play();
                 }
             }
+
+            if (_sirenSource != null)
+            {
+                if (isMuted && _sirenSource.isPlaying)
+                {
+                    _sirenSource.Stop();
+                }
+                else if (!isMuted && _sirenRequested && sfxVolume > 0.001f && !_sirenSource.isPlaying)
+                {
+                    _sirenSource.volume = masterVolume * sfxVolume * 0.18f;
+                    _sirenSource.Play();
+                }
+            }
         }
 
         private static void EnsureAudioListener()
@@ -257,6 +297,11 @@ namespace RacingGame
             _bgmSource.loop = true;
             _bgmSource.playOnAwake = false;
             _bgmSource.volume = masterVolume * bgmVolume;
+
+            _sirenSource = gameObject.AddComponent<AudioSource>();
+            _sirenSource.loop = true;
+            _sirenSource.playOnAwake = false;
+            _sirenSource.volume = masterVolume * sfxVolume * 0.18f;
         }
 
         private void GenerateProceduralClips()
@@ -266,6 +311,9 @@ namespace RacingGame
 
             _bgmClip = CreateCyberSynthBgmClip();
             _bgmSource.clip = _bgmClip;
+
+            _policeSirenClip = CreatePoliceSirenLoopClip();
+            _sirenSource.clip = _policeSirenClip;
 
             _beepLowClip = CreateToneClip("BeepLow", 440f, 0.14f, 0.5f);
             _beepHighClip = CreateToneClip("BeepHigh", 880f, 0.28f, 0.6f);
@@ -343,6 +391,31 @@ namespace RacingGame
             }
 
             AudioClip clip = AudioClip.Create("CyberSynthBGM", totalSamples, 1, sampleRate, false);
+            clip.SetData(data, 0);
+            return clip;
+        }
+
+        private static AudioClip CreatePoliceSirenLoopClip()
+        {
+            const int sampleRate = 22050;
+            const float duration = 1.6f;
+            int totalSamples = Mathf.RoundToInt(sampleRate * duration);
+            float[] data = new float[totalSamples];
+
+            float phase = 0f;
+            for (int i = 0; i < totalSamples; i++)
+            {
+                float u = i / (float)totalSamples;
+                // Smooth dual-tone European/arcade police siren sweep (620 Hz <-> 910 Hz)
+                float lfo = 0.5f - 0.5f * Mathf.Cos(2f * Mathf.PI * 2f * u);
+                float freq = Mathf.Lerp(620f, 910f, lfo);
+                phase += (2f * Mathf.PI * freq) / sampleRate;
+                float tone = Mathf.Sin(phase) * 0.45f + Mathf.Sin(phase * 2f) * 0.12f;
+                float edgeFade = Mathf.Clamp01(u * 40f) * Mathf.Clamp01((1f - u) * 40f);
+                data[i] = tone * 0.35f * edgeFade;
+            }
+
+            AudioClip clip = AudioClip.Create("PoliceSirenLoop", totalSamples, 1, sampleRate, false);
             clip.SetData(data, 0);
             return clip;
         }

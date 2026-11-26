@@ -72,7 +72,7 @@ namespace RacingGame
             AppendUnicodeRange(sb, 0x0100, 0x017F); // Latin Extended-A (Ă/ă, Đ/đ, Ĩ/ĩ, Ũ/ũ)
             AppendUnicodeRange(sb, 0x0180, 0x024F); // Latin Extended-B (Ơ/ơ, Ư/ư)
             AppendUnicodeRange(sb, 0x1E00, 0x1EFF); // Latin Extended Additional (precomposed Vietnamese)
-            sb.Append("←↑→↓•⚠✓✕▶↻⌂⚙⌨⇄★☆●₫—");
+            sb.Append("←↑→↓•⚠✓✕▶↻⌂⚙⌨⇄★☆●₫—∞");
 
             _cachedVietnameseCharset = sb.ToString();
             return _cachedVietnameseCharset;

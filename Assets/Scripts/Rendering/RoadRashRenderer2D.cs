@@ -420,6 +420,8 @@ namespace RacingGame
 
             if (vfxController != null)
             {
+                bool isNightStorm = _gameManager != null && _gameManager.SelectedMode == GameModeType.WantedPursuit;
+                vfxController.SetNightStormActive(isNightStorm);
                 float speedNorm = Mathf.Clamp01(playerCar.Physics.Speed / Mathf.Max(1f, playerCar.Physics.MaxSpeed));
                 bool isRacing = _gameManager == null || _gameManager.CurrentFlowState == GameFlowState.Racing;
                 Vector3 tirePos = _bikeRenderer != null

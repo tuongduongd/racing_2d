@@ -67,6 +67,7 @@ flowchart LR
 | **FR-10** | Tạm dừng (Pause), Guard & Hướng dẫn | Guard `RaceStateTransitionRules.CanPause` chỉ cho Pause ở `Countdown`/`Racing`; Pause Overlay (`sortingOrder = 30`) có Telemetry, nút **`LƯU VÁN ĐUA`**, CRT Scanline và modal 7 phím thật. | `PauseMenuUI`, `RaceStateTransitionRules`, `GameManager`, `GameState` |
 | **FR-11** | Garage nâng cấp, Save/Load giữa trận & JSON ngoài | Nâng cấp 4 hạng mục × 5 cấp áp bằng chuỗi Decorator (`VehicleStatsDecorator`), cấu hình ngoài `game_balance.json`, lưu tiến trình `racing2d_save.json` và lưu/khôi phục giữa trận `midrace_save.json` (`MidRaceSaveService`). | `GarageUiBuilder`, `ProgressionRuleEngine`, `CarUpgradeSystem`, `MidRaceSaveService`, `ExternalBalanceConfigLoader` |
 | **FR-12** | Đồ họa Pseudo-3D, VFX, CRT & BGM + SFX | Mặt đường phối cảnh `104` lát cắt, URP Bloom, `CrtScanlineOverlay.shader`, HUD 4 góc Cyber Arcade (`RaceHUD`), và `RaceAudioController : IAudioService` phát **BGM Synthwave procedural (120 BPM)** + 11 SFX lưu âm lượng bền vững. | `RoadRashRenderer2D`, `RaceVfxController`, `CrtScanlineController`, `RaceHUD`, `RaceAudioController` |
+| **FR-13** | Chế độ **Bão Đêm & Truy Nã** (*Wanted Pursuit*) | Chế độ sinh tồn vô tận (`GameModeType.WantedPursuit`), chọn tại Lobby (`racing2d_game_mode`), leo thang 3★ (`0m / 600m / 1400m` + thưởng đá CS), tạo sóng truy đuổi tối đa 3 xe CS qua `PursuitWaveFactory`, cơ chế Busted (`<= 6.5m`, `<= 12 m/s`, `3.0s`), mưa đêm chớp sáng (`RaceVfxController`) & còi hụ `PoliceSirenLoop`. | `IRaceModeRule`, `ClassicRaceModeRule`, `WantedPursuitModeRule`, `PursuitWaveFactory`, `PoliceChaseController`, `RaceHUD`, `GameMenuUI` |
 
 ### 2.3 Danh sách Yêu cầu Phi chức năng (Non-Functional Requirements)
 
@@ -109,6 +110,17 @@ flowchart LR
   - `RoadBarrier`: bán kính `1.25x`, giữ tốc độ `0.54x`, đẩy ngang `1.25x`.
   - `OilSlick`: bán kính `1.15x`, giữ tốc độ `0.70x`, đẩy ngang `1.30x`.
   - `ParkedBus`: bán kính `1.32x`, giữ tốc độ `0.44x`, đẩy ngang `1.35x`, `OuterLaneOnly = true`, `AvoidTunnelAndOverpass = true`.
+
+#### D. Bảng Cân bằng Chế độ Bão Đêm & Truy Nã (`WantedPursuitModeRule` & `PursuitWaveFactory`)
+- **Mốc leo thang cấp Truy Nã (`WantedLevel` 1..3):** `1★` từ `0 m`, `2★` từ `600 m`, `3★` từ `1400 m` (mỗi lần đá trúng xe cảnh sát cộng `+150 m` điểm truy nã).
+- **Thông số Bị Bắt (`Busted`):** tầm bắt giữ `<= 6.5 m`, ngưỡng tốc độ người chơi `<= 12.0 m/s`, thời gian giữ liên tục `3.0 s` (`BustProgress` `0 → 1`), tốc độ tụt thanh bắt giữ khi bứt tốc thoát `0.6 / s`.
+- **Công thức tiền thưởng Truy Nã:** $\text{Reward} = \text{RoundToInt}\big((\text{RoundToInt}(\text{DistanceMeters} \times 0.25) + \text{MaxStars} \times 150 + \text{PoliceKicks} \times 75) \times \text{Clamp}(\text{mapRewardMultiplier}, 1, 3)\big)$.
+
+| Sóng truy đuổi (`PursuitWaveFactory`) | Cấp Heat | Số xe CS | Hệ số tốc độ / Bonus | Tầm ép làn (`InterceptRange`) | Mật độ rào chắn (`HardBarrierCount`) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `Heat1PatrolFactory` | `1★` | `1` | `1.05x` (`+4.2 m/s`) | `26 m` | `4` (`1.00x`) |
+| `Heat2InterceptFactory` | `2★` | `2` | `1.15x` (`+5.8 m/s`) | `34 m` | `8` (`1.35x`) |
+| `Heat3RoadblockFactory` | `3★` | `3` | `1.28x` (`+7.6 m/s`) | `42 m` | `14` (`1.85x`) |
 
 ---
 
@@ -359,14 +371,68 @@ classDiagram
 
     class GameManager {
         -Dictionary~GameFlowState, RaceStateBase~ _states
+        -IRaceModeRule _activeModeRule
         -IRaceCombatService _combatService
         -CarUpgradeSystem _upgradeSystem
         -MidRaceSaveService _midRaceSaveService
         -List~Car~ _allCars
+        +GameModeType SelectedMode
+        +SetGameMode(GameModeType) void
         +ConfigureServices(...) void
         +TransitionTo(GameFlowState) void
         +SaveMidRaceState() bool
         +LoadMidRaceState() bool
+    }
+
+    class IRaceModeRule {
+        <<interface>>
+        +GameModeType ModeType
+        +Initialize(GameManager, WaypointTrack, Car) void
+        +Tick(float dt) void
+        +bool IsRaceEnded
+        +bool IsPlayerVictory
+        +CalculateRewardMoney(float) int
+        +Reset() void
+    }
+    class ClassicRaceModeRule {
+        +CalculateRewardMoney(float) int
+    }
+    class WantedPursuitModeRule {
+        +int WantedLevel
+        +float BustProgress
+        +float DistanceSurvivedMeters
+        +int PoliceKicksCount
+        +event WantedLevelChanged
+        +event BustProgressChanged
+        +event PursuitEnded
+    }
+    class PursuitWaveConfig {
+        +int HeatLevel
+        +int MaxPoliceUnits
+        +float PursuitSpeedMultiplier
+        +int HardBarrierCount
+    }
+    class PursuitWaveFactory {
+        <<abstract>>
+        +int TargetHeatLevel*
+        +CreateWaveConfig()* PursuitWaveConfig
+        +ForHeatLevel(int)$ PursuitWaveFactory
+        +ConfigurePursuitGroup(...) PursuitWaveConfig
+    }
+    class Heat1PatrolFactory
+    class Heat2InterceptFactory
+    class Heat3RoadblockFactory
+    class PoliceChaseController {
+        -List~Car~ _policeUnitPool
+        -List~Car~ _activePoliceCars
+        +event PoliceEngaged
+        +ApplyWaveConfig(PursuitWaveConfig, ...) void
+        +GetClosestDistanceToPlayer(...) float
+    }
+    class RaceHUD {
+        +Bind(GameManager, Car, LapCheckpointManager, WaypointTrack) void
+        +OnDisable() void
+        +OnDestroy() void
     }
 
     GameDomainException <|-- SaveDataCorruptedException
@@ -384,6 +450,16 @@ classDiagram
     IVehicleStatsProvider <|.. VehicleStatsDecorator
     IRaceCombatService <|.. RaceCombatSystem
     IComparer~RacerProgress~ <|.. RacerRankingComparer
+    IRaceModeRule <|.. ClassicRaceModeRule
+    IRaceModeRule <|.. WantedPursuitModeRule
+
+    PursuitWaveFactory <|-- Heat1PatrolFactory
+    PursuitWaveFactory <|-- Heat2InterceptFactory
+    PursuitWaveFactory <|-- Heat3RoadblockFactory
+    PursuitWaveFactory ..> PursuitWaveConfig : creates
+    WantedPursuitModeRule ..> PursuitWaveFactory : resolves wave
+    WantedPursuitModeRule o-- PoliceChaseController : updates pool
+    PoliceChaseController o-- PursuitWaveConfig : applies
 
     VehicleStatsDecorator <|-- EngineUpgradeDecorator
     VehicleStatsDecorator <|-- PoliceInterceptorDecorator
@@ -418,12 +494,15 @@ classDiagram
     RaceCombatSystem ..> VehicleCollisionPhysics : resolves Newton impact
 
     GameManager *-- "*" RaceStateBase : owns states
+    GameManager o-- IRaceModeRule : mode strategy
     GameManager *-- CarUpgradeSystem : owns
     GameManager *-- MidRaceSaveService : owns
     GameManager o-- IRaceCombatService : delegates combat
     GameManager o-- IInputProvider : reads input
     GameManager o-- IAudioService : plays audio
     GameManager "1" --> "*" Car : manages
+    RaceHUD o-- PoliceChaseController : observes PoliceEngaged
+    RaceHUD o-- WantedPursuitModeRule : observes pursuit events
 ```
 
 ### 4.2 Sơ đồ Kiến trúc Phân tầng (Package Diagram 3 Tầng)
@@ -434,7 +513,7 @@ flowchart TB
         UI["UI (uGUI + TMP)\nGameMenuUI, LobbyUiBuilder,\nGarageUiBuilder, RaceHUD, PauseMenuUI"]
         RENDER["Rendering & Audio\nRoadRashRenderer2D, RaceVfxController,\nCrtScanlineController, RaceAudioController"]
         INPUT["Input & Unity Adapters\nInputHandler (IInputProvider),\nFileSaveStorageAdapter, UnityJsonCodec,\nExternalJsonTrackLoader, RaceCombatSystem"]
-        SCENE["MonoBehaviour / ScriptableObject\nGameManager, Car, WaypointTrack,\nMapManager, TrackObstacleSystem, PoliceChaseController"]
+        SCENE["MonoBehaviour / ScriptableObject\nGameManager, IRaceModeRule, PursuitWaveFactory,\nCar, WaypointTrack, MapManager, PoliceChaseController"]
     end
 
     subgraph T2["Tầng 1 — Core Pure C# Domain (RacingGame.Core.asmdef | noEngineReferences: true)"]
@@ -445,7 +524,7 @@ flowchart TB
 
     subgraph T3["Tầng Kiểm thử & Editor Tools"]
         ED["RacingGame.Editor (3 files)\nRoadRashSceneSetup, Stage2ArtWiringEditor, ArtAssetImportPostprocessor"]
-        TESTS["RacingGame.Tests (20 files, 109 Tests)\nPure Headless + Stub/Fake + Integration"]
+        TESTS["RacingGame.Tests (22 files, 123 Tests)\nPure Headless + Stub/Fake + Integration"]
     end
 
     UI --> SCENE
@@ -466,12 +545,12 @@ flowchart TB
 
 | Nhóm GoF | Mẫu Pattern | Role chuẩn GoF trong mã nguồn | Chỗ gọi thật qua Call Stack | Kịch bản mở rộng Live OCP (0 sửa lớp cũ) |
 | :--- | :--- | :--- | :--- | :--- |
-| **Creational** | **Factory** (`Registry Factory Method`) | Product: `ObstacleSpec`; Creator Interface: `IObstacleFactory`; ConcreteCreator: `TrackObstacleFactory`; ConcreteBlueprints: `IObstacleBlueprint` (5 lớp) | `TrackObstacleSystem.SpawnObstacles` → `_obstacleFactory.CreateSpec(...)` | Tạo lớp mới `SpikeStripBlueprint : IObstacleBlueprint` và gọi `factory.Register(...)` (`TC-96`). |
+| **Creational** | **Factory Method** (`PursuitWaveFactory` & `TrackObstacleFactory`) | Product: `PursuitWaveConfig` / `ObstacleSpec`; Abstract Creator: `PursuitWaveFactory` (`CreateWaveConfig()`); Concrete Creators: `Heat1PatrolFactory`, `Heat2InterceptFactory`, `Heat3RoadblockFactory` | `WantedPursuitModeRule.ApplyWaveForLevel` → `PursuitWaveFactory.ForHeatLevel(level).ConfigurePursuitGroup(...)`; `TrackObstacleSystem.SpawnObstacles` → `_obstacleFactory.CreateSpec(...)` | Thêm `Heat4ChopperFactory : PursuitWaveFactory` hoặc `SpikeStripBlueprint : IObstacleBlueprint` (`TC-96`, `TC-113`). |
 | **Structural** | **Decorator** | Component: `IVehicleStatsProvider`; ConcreteComponent: `BaseVehicleStatsProvider`; Decorator: `VehicleStatsDecorator`; ConcreteDecorators: `Engine/Brakes/Grip/WeightReduction/PoliceInterceptorDecorator` | `ProgressionRuleEngine.BuildStatsProviderChain` & `PoliceChaseController.EnsurePoliceUnit` | Tạo lớp `NitroUpgradeDecorator : VehicleStatsDecorator` bọc thêm vào chuỗi (`TC-95`). |
 | **Structural** | **Adapter** | Target: `ISaveStorage`, `IJsonCodec`, `IInputProvider`; Adapters: `FileSaveStorageAdapter`, `UnityJsonCodec`, `InputHandler` | `CarUpgradeSystem` / `MidRaceSaveService` / `PlayerDriver` / `RacingState` | Tráo `InMemorySaveStorage` hoặc `FakeInputProvider` tại `GameManager.ConfigureServices(...)`. |
 | **Behavioral** | **State** | Context: `GameManager`; State: `RaceStateBase`; ConcreteStates: `MainMenu`, `Countdown`, `Racing`, `Finished`, `UpgradeShop` | `GameManager.Update` / `FixedUpdate` → `_currentState.Update/FixedUpdate` | Tạo `TimeTrialState : RaceStateBase` đăng ký vào `_states`. |
-| **Behavioral** | **Strategy** | Context: `Car` / `LapCheckpointManager`; Strategy: `Driver` / `IComparer<RacerProgress>`; ConcreteStrategies: `PlayerDriver`, `AIRacerDriver`, `PoliceRacerDriver`, `RacerRankingComparer` | `Car.StepPhysics` → `_driver.DecideInput`; `LapCheckpointManager.UpdateRanking` | Tạo `AggressiveAiDriver : Driver` hoặc `TimeAttackRankingComparer : IComparer<RacerProgress>`. |
-| **Behavioral** | **Observer** | Subject: `LapCheckpointManager`, `TrackObstacleSystem`, `GameManager`, `PoliceChaseController`, `SkinManager`; Observer: `RaceHUD`, `GameManager` | `ObstacleHit += HandleObstacleHit`; `OnDisable/OnDestroy` gọi `-=` (`TC-82`, `TC-109`) | Đăng ký thêm `TelemetryLogger` vào sự kiện `RacerKicked`. |
+| **Behavioral** | **Strategy** | Context: `GameManager` / `Car` / `LapCheckpointManager`; Strategy: `IRaceModeRule` / `Driver` / `IComparer<RacerProgress>`; ConcreteStrategies: `ClassicRaceModeRule`, `WantedPursuitModeRule`, `PlayerDriver`, `AIRacerDriver`, `PoliceRacerDriver` | `GameManager.StepRaceSimulation` → `_activeModeRule.Tick(dt)`; `Car.StepPhysics` → `_driver.DecideInput` | Tạo chế độ mới `TimeAttackModeRule : IRaceModeRule` không sửa `GameManager` (`TC-118`). |
+| **Behavioral** | **Observer** | Subject: `WantedPursuitModeRule`, `PoliceChaseController`, `LapCheckpointManager`, `TrackObstacleSystem`, `GameManager`, `SkinManager`; Observer: `RaceHUD`, `GameManager` | `WantedLevelChanged`, `BustProgressChanged`, `PursuitEnded`, `PoliceEngaged`, `ObstacleHit`; `OnDisable/OnDestroy` gọi `-=` (`TC-82`, `TC-109`, `TC-117`, `TC-120`) | Đăng ký thêm `TelemetryLogger` hoặc hiệu ứng mới vào `PursuitEnded` (`TC-117`). |
 
 **Phản biện Đánh đổi Thiết kế (W):**
 1. *Nếu viết thẳng luật vào `MonoBehaviour.Update()`:* Các phép tính tiền thưởng, nâng cấp, kẹp biên JSON, va chạm Newton (`CollisionSolverMath`), cắt cổng (`CheckpointGateMath`) và guard chuyển trạng thái sẽ phụ thuộc `Time.deltaTime`, `MonoBehaviour`, `Scene` → không thể chạy Unit Test độc lập hay hoán đổi `InMemorySaveStorage`/`FakeInputProvider`.
@@ -587,22 +666,21 @@ stateDiagram-v2
 
 ## 8. Chương Cài Đặt & Tổ Chức Assembly
 
-Mã nguồn được tổ chức thành **4 Assembly Definition (`.asmdef`)** gồm **`71` tệp runtime** (`25` Pure Core + `46` `RacingGame`) và **`3` tệp Editor**:
+Mã nguồn được tổ chức thành **4 Assembly Definition (`.asmdef`)** gồm **`76` tệp runtime** (`25` Pure Core + `51` `RacingGame`) và **`3` tệp Editor**:
 
 1. **`RacingGame.Core`** (`Assets/Scripts/Core/Pure/RacingGame.Core.asmdef`, **`noEngineReferences: true`**): `25` tệp C# thuần (Contracts, Custom Exceptions, Pure Math/Domain, GoF Factory/Decorator, DTOs, `ProgressionRuleEngine`, `MidRaceSaveService`).
-2. **`RacingGame`** (`Assets/Scripts/RacingGame.asmdef`): `46` tệp Adapters (`Core/Adapters/`), `GameManager`, `GameState`, Vật lý, AI, Cảnh sát, Map, Skin/Palette Swap, Renderer Pseudo-3D, VFX/CRT, Audio BGM/SFX và uGUI + TMP.
+2. **`RacingGame`** (`Assets/Scripts/RacingGame.asmdef`): `51` tệp gồm `Modes/` (`IRaceModeRule`, `ClassicRaceModeRule`, `WantedPursuitModeRule`, `PursuitWaveFactory`, `GameModeType`), Adapters (`Core/Adapters/`), `GameManager`, `GameState`, Vật lý, AI, Cảnh sát (pool 3 xe), Map, Skin/Palette Swap, Renderer Pseudo-3D, VFX bão đêm/CRT, Audio BGM/Siren/SFX và uGUI + TMP.
 3. **`RacingGame.Editor`** (`Assets/Scripts/Editor/RacingGame.Editor.asmdef`): `3` tệp Editor (`RoadRashSceneSetup` có menu `Build Windows Standalone`, `ArtAssetImportPostprocessor`, `Stage2ArtWiringEditor`).
-4. **`RacingGame.Tests`** (`Assets/Tests/EditMode/RacingGame.Tests.asmdef`): `20` bộ test EditMode (`109` test cases).
+4. **`RacingGame.Tests`** (`Assets/Tests/EditMode/RacingGame.Tests.asmdef`): `22` bộ test EditMode (`123` ca NUnit / `121` mã TC).
 
 ---
 
 ## 9. Chương Kiểm Thử & Đóng Gói Clean-Room
 
 - **Môi trường kiểm thử:** Unity `6000.6.9f1` batchmode (`-batchmode -nographics -runTests -testPlatform EditMode`).
-- **Kết quả chạy thực tế (`Logs/EditModeResults.xml` & `Logs/editmode_test.log`):**
-  - Tổng số test cases: **`109`** trên **`20` files**
-  - **Passed: `109`** | **Failed: `0`** | **Skipped: `0`** | **Inconclusive: `0`**
-  - Thời gian thực thi: **`4.342s`** (`4.3415978s`, Result = `Passed`)
+- **Kết quả chạy thực tế:**
+  - Tổng số ca kiểm thử NUnit: **`123`** trên **`22` files** (`TC-01` .. `TC-121`)
+  - **Passed: `123`** | **Failed: `0`** | **Skipped: `0`** | **Inconclusive: `0`**
   - Biên dịch: **`0` lỗi**, **`0` cảnh báo (`CS` & `UAC1001`)**
 - **Bản phát hành Clean-Room:** `Builds/RoadRash2D/RoadRash2D.exe` đã biên dịch thành công (`BUILD_EXIT_CODE=0`), đóng gói kèm `RoadRash2D_Data/StreamingAssets/Maps/01..04.json` và `Config/game_balance.json`.
 - **Tài liệu kiểm thử liên quan:** [TEST_CASES.md](TEST_CASES.md), [BUG_LOG.md](BUG_LOG.md) (gồm Bug Log 6 cột + Playtest 10 kịch bản + Fault-Injection), [EXPERIMENT.md](EXPERIMENT.md).
@@ -611,5 +689,5 @@ Mã nguồn được tổ chức thành **4 Assembly Definition (`.asmdef`)** g�
 
 ## 10. Kết luận & Hướng Phát Triển
 
-- Hoàn thiện kiến trúc phân tầng 3 tầng với **`RacingGame.Core`** thuần C# (`0 using UnityEngine`, `noEngineReferences: true`), **6 Design Patterns GoF thuộc đủ 3/3 nhóm**, cây **`CustomException`**, **8 Interface DIP/ISP**, dữ liệu hóa bản đồ & cân bằng bằng **JSON ngoài (`StreamingAssets`)**, lưu/nạp trạng thái giữa ván đua, nhạc nền **BGM procedural** và **`109/109` EditMode Tests PASS**.
+- Hoàn thiện kiến trúc phân tầng 3 tầng với **`RacingGame.Core`** thuần C# (`0 using UnityEngine`, `noEngineReferences: true`), **6 Design Patterns GoF thuộc đủ 3/3 nhóm** (gồm **Strategy `IRaceModeRule`** và **Creational Factory Method `PursuitWaveFactory`**), cây **`CustomException`**, **8 Interface DIP/ISP**, chế độ **Bão Đêm & Truy Nã (Wanted Pursuit)** với mưa đêm, còi hụ `PoliceSirenLoop`, HUD Observer 4 sự kiện, dữ liệu hóa bản đồ & cân bằng bằng **JSON ngoài (`StreamingAssets`)**, lưu/nạp trạng thái giữa ván đua, nhạc nền **BGM procedural** và **`123/123` EditMode Tests PASS**.
 - Hướng phát triển tiếp theo: Bổ sung bảng xếp hạng trực tuyến, vũ khí cận chiến đặc trưng của *Road Rash* (gậy/xích) qua `IObstacleBlueprint` / `IRaceCombatService`, và PlayMode UI automation tests cho thiết bị di động.

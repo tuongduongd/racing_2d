@@ -21,17 +21,27 @@ namespace RacingGame
         private Camera _camera;
         private Volume _globalVolume;
         private VolumeProfile _runtimeProfile;
+        private Bloom _bloom;
         private Vignette _vignette;
         private ChromaticAberration _chromaticAberration;
 
         private ParticleSystem _sparksPs;
         private ParticleSystem _dustPs;
         private ParticleSystem _speedLinesPs;
+        private ParticleSystem _nightRainPs;
         private Sprite _softParticleSprite;
         private Texture2D _softParticleTexture;
         private Material _particleMaterial;
 
         private float _impactImpulse;
+        private bool _isNightStormActive;
+        private float _lightningTimer = 4.5f;
+        private float _lightningFlashIntensity;
+        private bool _lightningParity;
+
+        public bool IsNightStormActive => _isNightStormActive;
+        public ParticleSystem NightRainParticleSystem => _nightRainPs;
+        public float CurrentLightningFlash => _lightningFlashIntensity;
 
         private void OnDestroy()
         {
@@ -55,9 +65,48 @@ namespace RacingGame
             EnsureParticleSystems();
         }
 
+        public void SetNightStormActive(bool active)
+        {
+            _isNightStormActive = active;
+            if (!active)
+            {
+                _lightningFlashIntensity = 0f;
+                if (_nightRainPs != null)
+                {
+                    var emission = _nightRainPs.emission;
+                    emission.rateOverTime = 0f;
+                }
+                if (_bloom != null)
+                {
+                    _bloom.intensity.value = bloomIntensity;
+                }
+            }
+        }
+
         public void UpdateFrameEffects(float dt, float speedNorm, bool isOffRoad, bool isRacing, Vector3 rearTireWorldPos)
         {
             _impactImpulse = Mathf.MoveTowards(_impactImpulse, 0f, dt * 3.5f);
+
+            if (_isNightStormActive && isRacing)
+            {
+                _lightningTimer -= dt;
+                if (_lightningTimer <= 0f)
+                {
+                    _lightningParity = !_lightningParity;
+                    _lightningTimer = _lightningParity ? 7.5f : 10.5f;
+                    _lightningFlashIntensity = 0.22f;
+                }
+                _lightningFlashIntensity = Mathf.MoveTowards(_lightningFlashIntensity, 0f, dt * 1.4f);
+            }
+            else
+            {
+                _lightningFlashIntensity = 0f;
+            }
+
+            if (_bloom != null)
+            {
+                _bloom.intensity.value = bloomIntensity + _lightningFlashIntensity * 0.45f;
+            }
 
             if (_vignette != null)
             {
@@ -86,6 +135,13 @@ namespace RacingGame
                 bool emitLines = isRacing && speedNorm > 0.72f;
                 float factor = Mathf.InverseLerp(0.72f, 1.0f, speedNorm);
                 emission.rateOverTime = emitLines ? Mathf.Lerp(8f, 32f, factor) : 0f;
+            }
+
+            if (_nightRainPs != null)
+            {
+                var emission = _nightRainPs.emission;
+                bool emitRain = _isNightStormActive && isRacing;
+                emission.rateOverTime = emitRain ? Mathf.Lerp(45f, 85f, speedNorm) : 0f;
             }
         }
 
@@ -141,18 +197,18 @@ namespace RacingGame
             tonemapping.mode.overrideState = true;
             tonemapping.mode.value = TonemappingMode.ACES;
 
-            if (!profile.TryGet(out Bloom bloom))
+            if (!profile.TryGet(out _bloom))
             {
-                bloom = profile.Add<Bloom>(true);
+                _bloom = profile.Add<Bloom>(true);
             }
-            bloom.threshold.overrideState = true;
-            bloom.threshold.value = bloomThreshold;
-            bloom.intensity.overrideState = true;
-            bloom.intensity.value = bloomIntensity;
-            bloom.scatter.overrideState = true;
-            bloom.scatter.value = bloomScatter;
-            bloom.clamp.overrideState = true;
-            bloom.clamp.value = bloomClamp;
+            _bloom.threshold.overrideState = true;
+            _bloom.threshold.value = bloomThreshold;
+            _bloom.intensity.overrideState = true;
+            _bloom.intensity.value = bloomIntensity;
+            _bloom.scatter.overrideState = true;
+            _bloom.scatter.value = bloomScatter;
+            _bloom.clamp.overrideState = true;
+            _bloom.clamp.value = bloomClamp;
 
             if (!profile.TryGet(out _vignette))
             {
@@ -186,6 +242,7 @@ namespace RacingGame
             if (_sparksPs == null) _sparksPs = CreateSparksSystem();
             if (_dustPs == null) _dustPs = CreateDustSystem();
             if (_speedLinesPs == null) _speedLinesPs = CreateSpeedLinesSystem();
+            if (_nightRainPs == null) _nightRainPs = CreateNightRainSystem();
         }
 
         private ParticleSystem CreateSparksSystem()
@@ -300,6 +357,49 @@ namespace RacingGame
             var psr = go.GetComponent<ParticleSystemRenderer>();
             psr.sharedMaterial = _particleMaterial;
             psr.sortingOrder = 550;
+            ps.Play();
+            return ps;
+        }
+
+        private ParticleSystem CreateNightRainSystem()
+        {
+            GameObject go = new GameObject("VFX_NightStormRain");
+            go.transform.SetParent(transform, false);
+            ParticleSystem ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+            var main = ps.main;
+            main.playOnAwake = true;
+            main.loop = true;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.32f, 0.52f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.5f, 1.5f);
+            main.startSize3D = true;
+            main.startSizeX = 0.035f;
+            main.startSizeY = 0.52f;
+            main.startSizeZ = 1f;
+            main.startColor = new Color(0.68f, 0.84f, 1.0f, 0.36f);
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.maxParticles = 140;
+
+            var emission = ps.emission;
+            emission.rateOverTime = 0f;
+
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Box;
+            shape.scale = new Vector3(24f, 1.5f, 0.1f);
+            go.transform.position = new Vector3(2f, 6.2f, -0.25f);
+            go.transform.rotation = Quaternion.Euler(0f, 0f, -12f);
+
+            var vel = ps.velocityOverLifetime;
+            vel.enabled = true;
+            vel.space = ParticleSystemSimulationSpace.World;
+            vel.x = new ParticleSystem.MinMaxCurve(-5.5f, -4.0f);
+            vel.y = new ParticleSystem.MinMaxCurve(-24f, -18f);
+            vel.z = new ParticleSystem.MinMaxCurve(0f, 0f);
+
+            var psr = go.GetComponent<ParticleSystemRenderer>();
+            psr.sharedMaterial = _particleMaterial;
+            psr.sortingOrder = 545;
             ps.Play();
             return ps;
         }

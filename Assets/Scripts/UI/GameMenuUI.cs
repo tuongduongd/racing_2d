@@ -57,6 +57,17 @@ namespace RacingGame
 
         private int _selectedLaps = 3;
         private DifficultyLevel _selectedDifficulty = DifficultyLevel.Normal;
+        private GameModeType _selectedGameMode = GameModeType.ClassicRace;
+        private Button _classicModeBtn;
+        private Image _classicModeBtnImg;
+        private TMP_Text _classicModeBtnLabel;
+        private Button _wantedModeBtn;
+        private Image _wantedModeBtnImg;
+        private TMP_Text _wantedModeBtnLabel;
+        private GameObject _lapButtonsRow;
+        private GameObject _survivalModeBadge;
+        private TMP_Text _survivalModeBadgeText;
+        private TMP_Text _lapSectionHeader;
         private readonly Dictionary<DifficultyLevel, Image> _diffBtnImgs = new Dictionary<DifficultyLevel, Image>();
         private readonly Dictionary<DifficultyLevel, TMP_Text> _diffBtnLabels = new Dictionary<DifficultyLevel, TMP_Text>();
         private readonly Dictionary<int, Image> _lapBtnImgs = new Dictionary<int, Image>();
@@ -143,6 +154,12 @@ namespace RacingGame
         public string MapNameDisplayText => _mapNameText != null ? _mapNameText.text : string.Empty;
         public int SelectedLaps => _gameManager != null ? _gameManager.TotalLaps : _selectedLaps;
         public DifficultyLevel SelectedDifficulty => _gameManager != null ? _gameManager.Difficulty : _selectedDifficulty;
+        public GameModeType SelectedGameMode => _gameManager != null ? _gameManager.SelectedMode : _selectedGameMode;
+        public Button ClassicModeButton => _classicModeBtn;
+        public Button WantedPursuitModeButton => _wantedModeBtn;
+        public bool IsLapButtonsVisible => _lapButtonsRow != null && _lapButtonsRow.activeSelf;
+        public bool IsSurvivalModeBadgeVisible => _survivalModeBadge != null && _survivalModeBadge.activeSelf;
+        public string SurvivalModeBadgeText => _survivalModeBadgeText != null ? _survivalModeBadgeText.text : string.Empty;
         public bool IsSkinSelectorOpen => _skinSelectorPanel != null && _skinSelectorPanel.activeSelf;
         public int UpgradeCardCount => _garageWidgets != null ? _garageWidgets.UpgradeCards.Count : 0;
         public bool IsGarageOpen => _garagePanel != null && _garagePanel.activeSelf;
@@ -335,6 +352,7 @@ namespace RacingGame
 
             _selectedLaps = GameManager.LoadSavedTotalLaps(3);
             _selectedDifficulty = GameManager.LoadSavedDifficulty(DifficultyLevel.Normal);
+            _selectedGameMode = GameManager.LoadSavedGameMode(GameModeType.ClassicRace);
 
             EnsureBuilt();
             RefreshMenu();
@@ -357,6 +375,7 @@ namespace RacingGame
             {
                 _selectedLaps = _gameManager.TotalLaps;
                 _selectedDifficulty = _gameManager.Difficulty;
+                _selectedGameMode = _gameManager.SelectedMode;
             }
 
             _confirmResetPending = false;
@@ -505,6 +524,52 @@ namespace RacingGame
                 GameManager.SaveDifficultyPreference(level);
             }
             RefreshMenu();
+        }
+
+        public void SelectGameModeFromLobby(GameModeType mode)
+        {
+            _selectedGameMode = mode;
+            if (_gameManager != null)
+            {
+                _gameManager.SetGameMode(mode);
+            }
+            else
+            {
+                GameManager.SaveGameModePreference(mode);
+            }
+
+            if (mode == GameModeType.WantedPursuit)
+            {
+                SuggestNightMapForWantedPursuit();
+                SetLobbyFeedback("Gợi ý bản đồ đêm (Map 03 / Map 04) • Chọn tự do mọi map đã mở", LobbyUiBuilder.SafetyAmber);
+            }
+            else if (_lobbyFeedbackText != null)
+            {
+                _lobbyFeedbackText.gameObject.SetActive(false);
+            }
+
+            RefreshMenu();
+        }
+
+        private void SuggestNightMapForWantedPursuit()
+        {
+            MapManager mm = ResolveMapManager();
+            if (mm == null) return;
+
+            TrackDefinition current = mm.SelectedMap;
+            if (current != null && (current.MapId == "neon_night" || current.MapId == "city_district"))
+            {
+                return;
+            }
+
+            if (mm.IsMapUnlocked("neon_night"))
+            {
+                SelectMapFromLobby("neon_night");
+            }
+            else if (mm.IsMapUnlocked("city_district"))
+            {
+                SelectMapFromLobby("city_district");
+            }
         }
 
         public bool ToggleCrtFromLobby()
@@ -690,6 +755,7 @@ namespace RacingGame
             {
                 GameManager.SaveTotalLapsPreference(_selectedLaps);
                 GameManager.SaveDifficultyPreference(_selectedDifficulty);
+                GameManager.SaveGameModePreference(_selectedGameMode);
             }
 
             if (_gameManager != null && !isStandaloneLobbyScene)
@@ -837,6 +903,35 @@ namespace RacingGame
             if (_skinModalWalletText != null)
             {
                 _skinModalWalletText.text = $"{money:N0} XU";
+            }
+
+            GameModeType activeMode = SelectedGameMode;
+            bool isWantedMode = activeMode == GameModeType.WantedPursuit;
+
+            if (_classicModeBtnImg != null && _classicModeBtnLabel != null)
+            {
+                bool selClassic = !isWantedMode;
+                _classicModeBtnImg.color = selClassic ? LobbyUiBuilder.ElectricCyan : LobbyUiBuilder.SurfaceHigh;
+                _classicModeBtnLabel.color = selClassic ? LobbyUiBuilder.OnCyan : LobbyUiBuilder.TextPrimary;
+            }
+            if (_wantedModeBtnImg != null && _wantedModeBtnLabel != null)
+            {
+                bool selWanted = isWantedMode;
+                _wantedModeBtnImg.color = selWanted ? LobbyUiBuilder.DangerRed : LobbyUiBuilder.SurfaceHigh;
+                _wantedModeBtnLabel.color = selWanted ? Color.white : LobbyUiBuilder.TextPrimary;
+            }
+
+            if (_lapSectionHeader != null)
+            {
+                _lapSectionHeader.text = isWantedMode ? "LUẬT CHẾ ĐỘ (SURVIVAL MODE)" : "SỐ VÒNG ĐUA (LAPS)";
+            }
+            if (_lapButtonsRow != null && _lapButtonsRow.activeSelf == isWantedMode)
+            {
+                _lapButtonsRow.SetActive(!isWantedMode);
+            }
+            if (_survivalModeBadge != null && _survivalModeBadge.activeSelf != isWantedMode)
+            {
+                _survivalModeBadge.SetActive(isWantedMode);
             }
 
             DifficultyLevel activeDiff = SelectedDifficulty;
@@ -1527,36 +1622,62 @@ namespace RacingGame
             _resetBtnLabel = LobbyUiBuilder.GetPrimaryLabel(resetBtn);
             resetBtn.onClick.AddListener(OnResetSaveClicked);
 
-            // Race Settings Box (Difficulty + Laps)
+            // Race Settings Box (Game Mode + Difficulty + Laps / Survival Badge)
             Image settingsPanel = LobbyUiBuilder.CreateCyberPanel(
                 _menuPanel.transform, "RaceSettingsBox", LobbyUiBuilder.SurfaceLow, LobbyUiBuilder.OutlineVariant);
-            LobbyUiBuilder.PlaceTopLeft(settingsPanel.rectTransform, 32f, -398f, 556f, 224f);
+            LobbyUiBuilder.PlaceTopLeft(settingsPanel.rectTransform, 32f, -396f, 556f, 274f);
 
             TMP_Text settingsTitle = LobbyUiBuilder.CreateTmpText(
                 settingsPanel.transform, "SettingsHeader", "CẤU HÌNH TRẬN ĐẤU (RACE SETTINGS)", 12f,
                 LobbyUiBuilder.ElectricCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(settingsTitle.rectTransform, 16f, -12f, 360f, 22f);
+            LobbyUiBuilder.PlaceTopLeft(settingsTitle.rectTransform, 16f, -10f, 360f, 20f);
 
             TMP_Text localBadge = LobbyUiBuilder.CreateTmpText(
                 settingsPanel.transform, "LocalBadge", "ARCADE LOCAL", 10f,
                 LobbyUiBuilder.TextMuted, TextAlignmentOptions.MidlineRight, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopRight(localBadge.rectTransform, -16f, -14f, 140f, 18f);
+            LobbyUiBuilder.PlaceTopRight(localBadge.rectTransform, -16f, -12f, 140f, 18f);
+
+            TMP_Text modeHeader = LobbyUiBuilder.CreateTmpText(
+                settingsPanel.transform, "ModeLabel", "CHẾ ĐỘ CHƠI (GAME MODE)", 11f,
+                LobbyUiBuilder.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
+            LobbyUiBuilder.PlaceTopLeft(modeHeader.rectTransform, 16f, -34f, 280f, 18f);
+
+            _classicModeBtn = LobbyUiBuilder.CreateCyberButton(
+                settingsPanel.transform, "ModeBtn_ClassicRace", "ĐUA CỔ ĐIỂN",
+                LobbyUiBuilder.ElectricCyan, LobbyUiBuilder.OnCyan, 12.5f, null, customTmpFont);
+            LobbyUiBuilder.PlaceTopLeft(_classicModeBtn.GetComponent<RectTransform>(), 16f, -54f, 258f, 38f);
+            _classicModeBtnImg = _classicModeBtn.GetComponent<Image>();
+            _classicModeBtnLabel = LobbyUiBuilder.GetPrimaryLabel(_classicModeBtn);
+            _classicModeBtn.onClick.AddListener(() => SelectGameModeFromLobby(GameModeType.ClassicRace));
+
+            _wantedModeBtn = LobbyUiBuilder.CreateCyberButton(
+                settingsPanel.transform, "ModeBtn_WantedPursuit", "BÃO ĐÊM TRUY NÃ",
+                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, 12.5f, null, customTmpFont);
+            LobbyUiBuilder.PlaceTopLeft(_wantedModeBtn.GetComponent<RectTransform>(), 282f, -54f, 258f, 38f);
+            _wantedModeBtnImg = _wantedModeBtn.GetComponent<Image>();
+            _wantedModeBtnLabel = LobbyUiBuilder.GetPrimaryLabel(_wantedModeBtn);
+            _wantedModeBtn.onClick.AddListener(() => SelectGameModeFromLobby(GameModeType.WantedPursuit));
 
             TMP_Text diffHeader = LobbyUiBuilder.CreateTmpText(
                 settingsPanel.transform, "DiffLabel", "ĐỘ KHÓ AI ĐỐI THỦ", 11f,
                 LobbyUiBuilder.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(diffHeader.rectTransform, 16f, -44f, 260f, 20f);
+            LobbyUiBuilder.PlaceTopLeft(diffHeader.rectTransform, 16f, -98f, 260f, 18f);
 
             _diffBtnImgs.Clear();
             _diffBtnLabels.Clear();
-            AddDifficultyButton(settingsPanel.transform, 16f, -68f, 168f, 40f, DifficultyLevel.Easy, "DỄ (EASY)");
-            AddDifficultyButton(settingsPanel.transform, 194f, -68f, 168f, 40f, DifficultyLevel.Normal, "VỪA (NORMAL)");
-            AddDifficultyButton(settingsPanel.transform, 372f, -68f, 168f, 40f, DifficultyLevel.Hard, "KHÓ (HARD)");
+            AddDifficultyButton(settingsPanel.transform, 16f, -118f, 168f, 38f, DifficultyLevel.Easy, "DỄ (EASY)");
+            AddDifficultyButton(settingsPanel.transform, 194f, -118f, 168f, 38f, DifficultyLevel.Normal, "VỪA (NORMAL)");
+            AddDifficultyButton(settingsPanel.transform, 372f, -118f, 168f, 38f, DifficultyLevel.Hard, "KHÓ (HARD)");
 
-            TMP_Text lapHeader = LobbyUiBuilder.CreateTmpText(
+            _lapSectionHeader = LobbyUiBuilder.CreateTmpText(
                 settingsPanel.transform, "LapLabel", "SỐ VÒNG ĐUA (LAPS)", 11f,
                 LobbyUiBuilder.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(lapHeader.rectTransform, 16f, -122f, 260f, 20f);
+            LobbyUiBuilder.PlaceTopLeft(_lapSectionHeader.rectTransform, 16f, -162f, 320f, 18f);
+
+            _lapButtonsRow = new GameObject("LapButtonsRow");
+            _lapButtonsRow.transform.SetParent(settingsPanel.transform, false);
+            RectTransform lapRowRt = _lapButtonsRow.AddComponent<RectTransform>();
+            LobbyUiBuilder.PlaceTopLeft(lapRowRt, 16f, -182f, 524f, 40f);
 
             _lapBtnImgs.Clear();
             _lapBtnLabels.Clear();
@@ -1564,18 +1685,28 @@ namespace RacingGame
             {
                 int laps = LapChoices[i];
                 Button btn = LobbyUiBuilder.CreateCyberButton(
-                    settingsPanel.transform, $"LapBtn_{laps}", $"{laps} VÒNG",
+                    _lapButtonsRow.transform, $"LapBtn_{laps}", $"{laps} VÒNG",
                     LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, 13f, null, customTmpFont);
-                LobbyUiBuilder.PlaceTopLeft(btn.GetComponent<RectTransform>(), 16f + i * 133f, -146f, 125f, 40f);
+                LobbyUiBuilder.PlaceTopLeft(btn.GetComponent<RectTransform>(), i * 133f, 0f, 125f, 40f);
                 _lapBtnImgs[laps] = btn.GetComponent<Image>();
                 _lapBtnLabels[laps] = LobbyUiBuilder.GetPrimaryLabel(btn);
                 btn.onClick.AddListener(() => SelectLapsFromLobby(laps));
             }
 
+            Image survivalBadgeBg = LobbyUiBuilder.CreateCyberPanel(
+                settingsPanel.transform, "SurvivalModeBadge", new Color(0.24f, 0.08f, 0.12f, 0.98f), LobbyUiBuilder.DangerRed);
+            _survivalModeBadge = survivalBadgeBg.gameObject;
+            LobbyUiBuilder.PlaceTopLeft(survivalBadgeBg.rectTransform, 16f, -182f, 524f, 40f);
+            _survivalModeBadgeText = LobbyUiBuilder.CreateTmpText(
+                survivalBadgeBg.transform, "SurvivalBadgeText", "CHẾ ĐỘ SINH TỒN (∞)", 14f,
+                LobbyUiBuilder.SafetyAmber, TextAlignmentOptions.Center, FontStyles.Bold, customTmpFont);
+            LobbyUiBuilder.StretchFill(_survivalModeBadgeText.rectTransform, 10f, 2f);
+            _survivalModeBadge.SetActive(false);
+
             _lobbyFeedbackText = LobbyUiBuilder.CreateTmpText(
-                settingsPanel.transform, "LobbyFeedback", "", 12f, LobbyUiBuilder.SafetyAmber,
-                TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(_lobbyFeedbackText.rectTransform, 16f, -194f, 524f, 22f);
+                settingsPanel.transform, "LobbyFeedback", "", 11.5f, LobbyUiBuilder.SafetyAmber,
+                TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont, wrap: true);
+            LobbyUiBuilder.PlaceTopLeft(_lobbyFeedbackText.rectTransform, 16f, -230f, 524f, 34f);
             _lobbyFeedbackText.gameObject.SetActive(false);
 
             // 4. Right Column: Active Equipped Bike Showcase (top) + Map Carousel (bottom)

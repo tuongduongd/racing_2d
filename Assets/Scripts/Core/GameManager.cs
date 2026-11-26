@@ -15,6 +15,7 @@ namespace RacingGame
     {
         public const string SelectedLapsPrefKey = "RacingGame_SelectedLaps_v1";
         public const string SelectedDifficultyPrefKey = "RacingGame_SelectedDifficulty_v1";
+        public const string SelectedGameModePrefKey = "racing2d_game_mode";
 
         [Header("Scene References")]
         [SerializeField] private WaypointTrack track;
@@ -89,6 +90,7 @@ namespace RacingGame
         public event Action<Car, Car, Vector2> RacerKicked;
         public event Action<Car, Car, Vector2> RacersCollided;
         public event Action<Car> PlayerRecoveredToTrack { add { } remove { } }
+        public event Action<GameModeType> GameModeChanged;
 
         public IReadOnlyList<Car> AllCars => _allCars;
         public Car PlayerCar => playerCar;
@@ -223,6 +225,7 @@ namespace RacingGame
             SetupReferences();
             totalLaps = LoadSavedTotalLaps(totalLaps);
             difficulty = LoadSavedDifficulty(difficulty);
+            selectedMode = LoadSavedGameMode(selectedMode);
             SpawnOrSyncOpponents();
             ApplyPlayerUpgrades();
             if (skinManager != null) skinManager.ApplyToCar(playerCar);
@@ -403,6 +406,10 @@ namespace RacingGame
             if (!_states.TryGetValue(targetState, out RaceStateBase next)) return;
 
             ResumeGame();
+            if (targetState != GameFlowState.Racing && audioController != null)
+            {
+                audioController.SetPoliceSirenActive(false);
+            }
             if (_currentState != null) _currentState.Exit(this);
             _currentState = next;
             _currentState.Enter(this);
@@ -423,6 +430,7 @@ namespace RacingGame
 
             _isPaused = true;
             Time.timeScale = 0f;
+            if (audioController != null) audioController.SetPoliceSirenActive(false);
             if (pauseMenuUi == null) pauseMenuUi = GetComponent<PauseMenuUI>();
             if (pauseMenuUi != null) pauseMenuUi.RefreshState();
         }
@@ -450,9 +458,11 @@ namespace RacingGame
         public void SetGameMode(GameModeType mode)
         {
             selectedMode = mode;
+            SaveGameModePreference(mode);
             _activeModeRule = ResolveModeRule(mode);
             _activeModeRule.Initialize(this, track, playerCar);
             SyncActivePoliceCars();
+            GameModeChanged?.Invoke(mode);
         }
 
         private IRaceModeRule ResolveModeRule(GameModeType mode)
@@ -826,6 +836,18 @@ namespace RacingGame
         public static void SaveDifficultyPreference(DifficultyLevel level)
         {
             PlayerPrefs.SetInt(SelectedDifficultyPrefKey, (int)level);
+            PlayerPrefs.Save();
+        }
+
+        public static GameModeType LoadSavedGameMode(GameModeType fallback = GameModeType.ClassicRace)
+        {
+            int raw = PlayerPrefs.GetInt(SelectedGameModePrefKey, (int)fallback);
+            return Enum.IsDefined(typeof(GameModeType), raw) ? (GameModeType)raw : fallback;
+        }
+
+        public static void SaveGameModePreference(GameModeType mode)
+        {
+            PlayerPrefs.SetInt(SelectedGameModePrefKey, (int)mode);
             PlayerPrefs.Save();
         }
 
@@ -1348,6 +1370,10 @@ namespace RacingGame
             if (copCar != null)
             {
                 _policeEngagementCount++;
+                if (CurrentFlowState == GameFlowState.Racing && !_isPaused && audioController != null)
+                {
+                    audioController.SetPoliceSirenActive(true);
+                }
             }
         }
 
