@@ -60,3 +60,19 @@ Tại **Sảnh chờ (`LobbyScene`)**, hãy chọn hãng xe yêu thích, bản �
 4. **Menu tiện ích hỗ trợ trong Unity (tùy chọn):**
    * `Tools > RoadRash2D > Build Windows Release (x64)`: Tự động đóng gói bản Windows phát hành sạch và nén thành `Builds/DaiChienShipper_Win64.zip`.
    * `RacingGame > Setup All Scenes & Skin Assets`: Tái tạo hoặc đồng bộ lại dữ liệu xe và các Scene nếu cần.
+
+---
+
+## 5. Chạy bộ kiểm thử tự động (Unit & Integration Tests)
+
+Dự án có **23 tệp kiểm thử (131 test cases)** trong `Assets/Tests/EditMode/` (đạt **131/131 PASS**):
+
+* **Trong Unity Editor:** Mở **Window → General → Test Runner** → chọn tab **EditMode** → nhấn **Run All**.
+* **Qua dòng lệnh (PowerShell / Clean-room):**
+```powershell
+& "C:\Program Files\Unity\Hub\Editor\6000.6.9f1\Editor\Unity.exe" `
+  -runTests -batchmode -nographics `
+  -projectPath "." `
+  -testPlatform EditMode `
+  -testResults ".\Logs\EditModeResults.xml"
+```
