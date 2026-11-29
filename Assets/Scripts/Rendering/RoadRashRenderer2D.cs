@@ -1387,9 +1387,9 @@ namespace RacingGame
             for (int i = 0; i < _allCars.Count; i++)
             {
                 Car other = _allCars[i];
-                if (other == null || other == playerCar) continue;
+                if (other == null || other == playerCar || !other.gameObject.activeInHierarchy) continue;
 
-                float otherS = other.GetInterpolatedTrackDistance(_renderAlpha, track);
+                float otherS = other.GetSmoothRenderTrackDistance(_renderAlpha, track);
                 float dz = otherS - playerS;
                 if (dz < -totalLen * 0.5f) dz += totalLen;
                 if (dz > totalLen * 0.5f) dz -= totalLen;
@@ -1405,7 +1405,7 @@ namespace RacingGame
                         slot.bike.gameObject.SetActive(true);
                         slot.shadow.gameObject.SetActive(true);
 
-                        float oppLat = other.GetInterpolatedLateralOffset(_renderAlpha);
+                        float oppLat = other.GetSmoothRenderLateralOffset(_renderAlpha);
                         float oppLean = other.GetInterpolatedLeanAngle(_renderAlpha);
                         float screenX = ProjectLateralScreenX(slice, oppLat);
                         float spriteScale = slice.scale * bikeVisualScale;
@@ -1416,7 +1416,7 @@ namespace RacingGame
                         Color fogTint = Color.Lerp(Color.white, horizonCol, fog);
 
                         bool isPolice = _gameManager != null && _gameManager.PoliceController != null &&
-                                        other == _gameManager.PoliceController.PoliceCar;
+                                        _gameManager.PoliceController.IsPoliceCar(other);
 
                         BikeSpriteSet set;
                         BikeSkinData refSkin = (other.ActiveSkin != null && other.ActiveSkin.HasMultiPoseSprites)

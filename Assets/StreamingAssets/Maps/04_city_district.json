@@ -1,7 +1,7 @@
 {
   "mapId": "city_district",
-  "displayName": "Thành Phố Đêm Neon",
-  "description": "Đô thị ban đêm 4-6 làn với ngã tư góc gắt 90°, cầu vượt cao, đoạn hầm tối, biển neon và xe buýt đỗ.",
+  "displayName": "Trung Tâm Phố Đêm",
+  "description": "Đô thị đêm 4 làn có ngã tư 90°, cầu vượt, hầm chui và xe buýt đỗ.",
   "difficultyStars": 4,
   "unlockedByDefault": true,
   "laneCount": 4,

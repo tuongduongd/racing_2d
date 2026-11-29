@@ -9,7 +9,7 @@ namespace RacingGame
     public class HighScoreEntry
     {
         public string mapId = string.Empty;
-        public string racerName = "Player";
+        public string racerName = "Bạn";
         public float finishTime;
         public int totalLaps = 3;
         public string difficulty = "Normal";

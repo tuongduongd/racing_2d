@@ -598,7 +598,7 @@ namespace RacingGame.Tests
             // PoliceEngaged event updates track state badge directly without IsPlayerInWarningRange polling
             policeCtrl.ResetPoliceOnGrid(playerCar, track);
             raceHud.RefreshHudImmediate(GameFlowState.Racing);
-            Assert.AreEqual("CẢNH SÁT ĐUỔI!", raceHud.CurrentTrackStateText);
+            Assert.AreEqual("Cảnh sát đuổi!", raceHud.CurrentTrackStateText);
 
             // Escalation 1★ -> 2★ -> 3★ updates stars & triggers tactical flash alert
             var wantedRule = (WantedPursuitModeRule)gm.ActiveModeRule;
@@ -637,8 +637,8 @@ namespace RacingGame.Tests
             raceHud.RefreshHudImmediate(GameFlowState.Finished);
 
             Assert.IsTrue(raceHud.IsResultsVisible);
-            Assert.AreEqual("BỊ BẮT! (BUSTED)", raceHud.CurrentResultsTitleText);
-            StringAssert.Contains("+$", raceHud.CurrentPrizeText);
+            Assert.AreEqual("BỊ BẮT!", raceHud.CurrentResultsTitleText);
+            StringAssert.Contains("xu", raceHud.CurrentPrizeText);
             Assert.IsNotNull(raceHud.ResultsRetryButton);
             Assert.IsNotNull(raceHud.ResultsGarageButton);
             Assert.IsNotNull(raceHud.ResultsMenuButton);
@@ -741,6 +741,168 @@ namespace RacingGame.Tests
             gm.TransitionTo(GameFlowState.Finished);
             Assert.IsFalse(audio.IsPoliceSirenRequested);
             Assert.IsFalse(audio.IsPoliceSirenPlaying);
+        }
+
+        [Test]
+        public void OpponentAndPolice_CornerNavigation_SmoothRenderDistanceNeverFreezesOrTeleportsAcrossSharpCorners()
+        {
+            var trackGo = TrackCleanup(new GameObject("CornerSmoothTrack"));
+            var aiGo = TrackCleanup(new GameObject("CornerSmoothAI"));
+            var copGo = TrackCleanup(new GameObject("CornerSmoothCop"));
+
+            TrackDefinition cityDef = TrackDefinition.CreateCityDistrictPreset(null);
+            try
+            {
+                WaypointTrack track = trackGo.AddComponent<WaypointTrack>();
+                track.ApplyTrackDefinition(cityDef);
+
+                Vector2 wp0 = track.GetWaypoint(0);
+                Vector2 dir0 = track.GetTrackDirection(0);
+                Vector2 right0 = new Vector2(dir0.y, -dir0.x);
+                float heading0 = Mathf.Atan2(dir0.y, dir0.x);
+
+                Car aiCar = aiGo.AddComponent<Car>();
+                AIRacerDriver aiDriver = aiGo.AddComponent<AIRacerDriver>();
+                aiCar.Initialize(aiDriver, wp0 + right0 * 4.5f, heading0, track);
+
+                Car copCar = copGo.AddComponent<Car>();
+                PoliceRacerDriver copDriver = copGo.AddComponent<PoliceRacerDriver>();
+                copDriver.ConfigurePolice(null, "COP-CORNER");
+                copCar.Initialize(copDriver, wp0 - right0 * 4.5f, heading0, track);
+
+                const float dt = 0.02f;
+                float prevAiS = aiCar.GetSmoothRenderTrackDistance(1f, track);
+                float prevAiLat = aiCar.GetSmoothRenderLateralOffset(1f);
+                float prevCopS = copCar.GetSmoothRenderTrackDistance(1f, track);
+                float prevCopLat = copCar.GetSmoothRenderLateralOffset(1f);
+
+                int aiCheckedSteps = 0;
+                int copCheckedSteps = 0;
+                float maxAiStepS = 0f;
+                float maxCopStepS = 0f;
+                float minAiStepS = float.MaxValue;
+                float minCopStepS = float.MaxValue;
+
+                for (int step = 0; step < 350; step++)
+                {
+                    aiCar.StepPhysics(dt, track);
+                    copCar.StepPhysics(dt, track);
+
+                    float currAiS = aiCar.GetSmoothRenderTrackDistance(1f, track);
+                    float currAiLat = aiCar.GetSmoothRenderLateralOffset(1f);
+                    float currCopS = copCar.GetSmoothRenderTrackDistance(1f, track);
+                    float currCopLat = copCar.GetSmoothRenderLateralOffset(1f);
+
+                    float dAiS = PoliceRacerDriver.SignedTrackDelta(prevAiS, currAiS, track.TotalLength);
+                    float dAiLat = Mathf.Abs(currAiLat - prevAiLat);
+                    float dCopS = PoliceRacerDriver.SignedTrackDelta(prevCopS, currCopS, track.TotalLength);
+                    float dCopLat = Mathf.Abs(currCopLat - prevCopLat);
+
+                    if (step > 40 && aiCar.Physics.Speed > 10f)
+                    {
+                        aiCheckedSteps++;
+                        maxAiStepS = Mathf.Max(maxAiStepS, dAiS);
+                        minAiStepS = Mathf.Min(minAiStepS, dAiS);
+                        Assert.Less(dAiS, 2.2f, $"AI render track distance teleported by {dAiS:F2}m at step {step}.");
+                        Assert.Greater(dAiS, 0.05f, $"AI render track distance froze ({dAiS:F3}m) while moving at {aiCar.Physics.Speed:F1}m/s at step {step}.");
+                        Assert.Less(dAiLat, 1.2f, $"AI render lateral jumped by {dAiLat:F2}m at step {step}.");
+                    }
+
+                    if (step > 40 && copCar.Physics.Speed > 10f)
+                    {
+                        copCheckedSteps++;
+                        maxCopStepS = Mathf.Max(maxCopStepS, dCopS);
+                        minCopStepS = Mathf.Min(minCopStepS, dCopS);
+                        Assert.Less(dCopS, 2.2f, $"Police render track distance teleported by {dCopS:F2}m at step {step}.");
+                        Assert.Greater(dCopS, 0.05f, $"Police render track distance froze ({dCopS:F3}m) while moving at {copCar.Physics.Speed:F1}m/s at step {step}.");
+                        Assert.Less(dCopLat, 1.2f, $"Police render lateral jumped by {dCopLat:F2}m at step {step}.");
+                    }
+
+                    prevAiS = currAiS;
+                    prevAiLat = currAiLat;
+                    prevCopS = currCopS;
+                    prevCopLat = currCopLat;
+                }
+
+                Assert.Greater(aiCheckedSteps, 200, "AI car should stay above 10 m/s through the city corners.");
+                Assert.Greater(copCheckedSteps, 200, "Police car should stay above 10 m/s through the city corners.");
+                Assert.Greater(minAiStepS, 0.05f);
+                Assert.Greater(minCopStepS, 0.05f);
+                Assert.Less(maxAiStepS, 2.2f);
+                Assert.Less(maxCopStepS, 2.2f);
+            }
+            finally
+            {
+                if (cityDef != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(cityDef);
+                }
+            }
+        }
+
+        [Test]
+        public void PoliceRacerDriver_WhenPinningSlowPlayer_DoesNotTeleportOrFlipFlankSideErratically()
+        {
+            var trackGo = TrackCleanup(new GameObject("PinStabilityTrack"));
+            var playerGo = TrackCleanup(new GameObject("PinStabilityPlayer"));
+            var copGo = TrackCleanup(new GameObject("PinStabilityCop"));
+
+            WaypointTrack track = trackGo.AddComponent<WaypointTrack>();
+            track.BuildDefaultCircuit();
+            Vector2 wp0 = track.GetWaypoint(0);
+            Vector2 dir0 = track.GetTrackDirection(0);
+            Vector2 right0 = new Vector2(dir0.y, -dir0.x);
+            float heading0 = Mathf.Atan2(dir0.y, dir0.x);
+
+            Car playerCar = playerGo.AddComponent<Car>();
+            PlayerDriver playerDriver = playerGo.AddComponent<PlayerDriver>();
+            playerDriver.SetInputProvider(new FakeInputProvider());
+            playerCar.Initialize(playerDriver, wp0 + dir0 * 20f, heading0, track);
+
+            Car copCar = copGo.AddComponent<Car>();
+            PoliceRacerDriver copDriver = copGo.AddComponent<PoliceRacerDriver>();
+            copDriver.ConfigurePolice(playerCar, "COP-PIN");
+            copDriver.ApplyWaveTuning(28f, 0f);
+            copCar.Initialize(copDriver, wp0 + dir0 * 17f + right0 * 1.2f, heading0, track);
+
+            // 1. Pin slow player for 3.0s (> stuckTimeout = 2.0s) with low police speed (< 2.5 m/s)
+            // Police must NOT teleport away via stuck ResetToTrackPoint.
+            const float dt = 0.02f;
+            for (int step = 0; step < 150; step++)
+            {
+                Vector2 pPos = playerCar.Physics.Position;
+                playerCar.Physics.SetVelocity(dir0 * 1.5f);
+                copCar.Physics.SetVelocity(dir0 * 1.2f);
+                Vector2 prevCopPos = copCar.Physics.Position;
+
+                copDriver.DecideInput(copCar, track);
+                float jumpDist = Vector2.Distance(prevCopPos, copCar.Physics.Position);
+                Assert.Less(jumpDist, 3.0f, $"Police unexpectedly teleported ({jumpDist:F2}m) while pinning slow player at step {step}.");
+                Assert.LessOrEqual(Vector2.Distance(pPos, copCar.Physics.Position), 10f);
+            }
+
+            // 2. Oscillate police laterally by +/-0.4m across player (within 1.5m flank deadband):
+            // locked flank side must stay stable rather than flipping sign every tick.
+            int steerSignFlips = 0;
+            int prevSign = 0;
+            for (int step = 0; step < 30; step++)
+            {
+                float tinyOffset = (step % 2 == 0) ? 0.4f : -0.4f;
+                Vector2 pPos = playerCar.Physics.Position;
+                copCar.Physics.SetPosition(pPos - dir0 * 4f + right0 * tinyOffset);
+                copCar.Physics.SetVelocity(dir0 * 18f);
+                copCar.StepPhysics(dt, track);
+
+                VehicleInput inp = copDriver.DecideInput(copCar, track);
+                int sign = Mathf.Abs(inp.steering) > 0.05f ? (inp.steering > 0f ? 1 : -1) : prevSign;
+                if (prevSign != 0 && sign != 0 && sign != prevSign)
+                {
+                    steerSignFlips++;
+                }
+                if (sign != 0) prevSign = sign;
+            }
+
+            Assert.LessOrEqual(steerSignFlips, 2, $"Police steering flipped side {steerSignFlips} times under +/-0.4m lateral jitter.");
         }
 
         private static void SetPrivateField(object target, string fieldName, object value)

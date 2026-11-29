@@ -267,7 +267,7 @@ namespace RacingGame
                 stars: 2,
                 rewardMult: 1.0f,
                 obstacles: 10);
-            def.description = "Đường phố 4 làn cân bằng, tầm nhìn sáng rõ, phù hợp luyện tập.";
+            def.description = "Đường phố 4 làn thoáng rộng, dễ làm quen.";
             def.elevationAmplitude = 3.5f;
             def.elevationFrequency = 3.0f;
             def.elevationSecondaryAmp = 1.5f;
@@ -292,7 +292,7 @@ namespace RacingGame
                 stars: 3,
                 rewardMult: 1.3f,
                 obstacles: 14);
-            def.description = "Đại lộ rộng 6 làn tốc độ cao ven biển, cua dài mượt và nhiều xe tranh làn.";
+            def.description = "Đại lộ 6 làn ven biển, cua dài tốc độ cao.";
             def.elevationAmplitude = 2.6f;
             def.elevationFrequency = 2.0f;
             def.elevationSecondaryAmp = 1.0f;
@@ -315,7 +315,7 @@ namespace RacingGame
         {
             TrackDefinition def = CreateRuntime(
                 "neon_night",
-                "Cao Tốc Đêm Neon",
+                "Cao Tốc Đêm",
                 GetNeonNightWaypoints(),
                 5,
                 4.6f,
@@ -323,7 +323,7 @@ namespace RacingGame
                 stars: 5,
                 rewardMult: 2.0f,
                 obstacles: 20);
-            def.description = "Cao tốc ban đêm 5 làn nhiều khúc cua chữ S gắt, dày vật cản và cảnh sát bám gắt.";
+            def.description = "Cao tốc đêm 5 làn nhiều cua chữ S và cảnh sát bám gắt.";
             def.elevationAmplitude = 4.6f;
             def.elevationFrequency = 4.0f;
             def.elevationSecondaryAmp = 2.0f;
@@ -352,7 +352,7 @@ namespace RacingGame
         {
             TrackDefinition def = CreateRuntime(
                 "city_district",
-                "Thành Phố Đêm Neon",
+                "Trung Tâm Phố Đêm",
                 GetCityDistrictWaypoints(),
                 4,
                 4.0f,
@@ -360,7 +360,7 @@ namespace RacingGame
                 stars: 4,
                 rewardMult: 1.7f,
                 obstacles: 18);
-            def.description = "Đô thị ban đêm 4-6 làn với ngã tư góc gắt 90°, cầu vượt cao, đoạn hầm tối, biển neon và xe buýt đỗ.";
+            def.description = "Đô thị đêm 4 làn có ngã tư 90°, cầu vượt, hầm chui và xe buýt đỗ.";
             def.elevationAmplitude = 1.6f;
             def.elevationFrequency = 2.0f;
             def.elevationSecondaryAmp = 0.8f;
@@ -433,7 +433,7 @@ namespace RacingGame
             TrackDefinition def = CreateCityMorningPreset(valleyTheme);
             def.mapId = "valley_default";
             def.displayName = "Thung Lũng Cổ Điển";
-            def.description = "Đường đua 22 waypoint gốc rộng 16m (4 làn x 4m).";
+            def.description = "Đường đua cổ điển 4 làn rộng 16m.";
             return def;
         }
 

@@ -126,11 +126,11 @@ namespace RacingGame
 
         private static readonly (string name, float skillOffset, float latOffset, Color color)[] DefaultAiRacers =
         {
-            ("Viper",   0.04f, -3.5f, new Color(0.20f, 0.85f, 0.35f)),
-            ("Blaze",   0.01f,  3.5f, new Color(1.00f, 0.55f, 0.12f)),
-            ("Shadow", -0.02f, -1.5f, new Color(0.72f, 0.32f, 0.96f)),
-            ("Nova",   -0.05f,  1.8f, new Color(0.20f, 0.78f, 0.96f)),
-            ("Titan",  -0.08f,  0.0f, new Color(0.95f, 0.85f, 0.22f)),
+            ("Bão Đỏ",     0.04f, -3.5f, new Color(0.20f, 0.85f, 0.35f)),
+            ("Lửa Đêm",    0.01f,  3.5f, new Color(1.00f, 0.55f, 0.12f)),
+            ("Bóng Đêm",  -0.02f, -1.5f, new Color(0.72f, 0.32f, 0.96f)),
+            ("Sao Băng",  -0.05f,  1.8f, new Color(0.20f, 0.78f, 0.96f)),
+            ("Thiết Giáp",-0.08f,  0.0f, new Color(0.95f, 0.85f, 0.22f)),
         };
 
         private void Awake()
@@ -292,7 +292,7 @@ namespace RacingGame
             policeController = GetOrAdd(policeController);
             ApplyActiveMapSettings();
 
-            playerDriver.SetDriverName("Player");
+            playerDriver.SetDriverName("Bạn");
             if (_inputProviderOverride != null)
             {
                 playerDriver.SetInputProvider(_inputProviderOverride);
@@ -385,6 +385,8 @@ namespace RacingGame
             for (int i = 0; i < _aiDrivers.Count; i++)
             {
                 _aiDrivers[i].SetAllCars(_allCars);
+                _aiDrivers[i].SetTargetPlayer(playerCar);
+                _aiDrivers[i].SetObstacleSystem(obstacleSystem);
             }
 
             if (roadRenderer != null)
@@ -913,6 +915,7 @@ namespace RacingGame
                     : (_balanceConfig != null ? VehicleStats.FromPure(_balanceConfig.defaultVehicleStats) : playerCar.BaseStats);
                 _upgradeSystem.SetBaseStats(baseStats);
                 _upgradeSystem.ApplyToCar(playerCar.Physics);
+                ApplyDifficultyToAI();
             }
         }
 
@@ -1124,12 +1127,33 @@ namespace RacingGame
             TrackDefinition activeMap = mapManager != null ? mapManager.SelectedMap : null;
             float cornerMult = activeMap != null ? activeMap.AiCornerSpeedMultiplier : 1f;
 
+            VehicleStats anchorStats = playerCar != null
+                ? playerCar.Physics.Stats
+                : (defaultVehicleStats != null ? defaultVehicleStats.Stats : VehicleStats.Default);
+
             for (int i = 0; i < _aiDrivers.Count; i++)
             {
+                AIRacerDriver aiDriver = _aiDrivers[i];
+                if (aiDriver == null) continue;
+
                 var racer = DefaultAiRacers[i % DefaultAiRacers.Length];
                 float laneOffset = GetAiPreferredLateralOffset(i);
-                _aiDrivers[i].Configure(racer.name, activeProfile, laneOffset, racer.skillOffset);
-                _aiDrivers[i].SetMapCornerSpeedMultiplier(cornerMult);
+                aiDriver.Configure(racer.name, activeProfile, laneOffset, racer.skillOffset);
+                aiDriver.SetMapCornerSpeedMultiplier(cornerMult);
+                aiDriver.SetTargetPlayer(playerCar);
+                aiDriver.SetObstacleSystem(obstacleSystem);
+
+                Car aiCar = aiDriver.GetComponent<Car>();
+                if (aiCar != null)
+                {
+                    float racerDiffScale = 1f + racer.skillOffset * 0.35f;
+                    VehicleStats aiStats = anchorStats;
+                    aiStats.maxSpeed = anchorStats.maxSpeed * activeProfile.VehicleSpeedScale * racerDiffScale;
+                    aiStats.enginePower = anchorStats.enginePower * activeProfile.VehicleAccelScale * racerDiffScale;
+                    aiStats.grip = anchorStats.grip * activeProfile.VehicleHandlingScale;
+                    aiStats.turnRate = anchorStats.turnRate * activeProfile.VehicleHandlingScale;
+                    aiCar.Physics.ConfigureStats(aiStats);
+                }
             }
         }
 

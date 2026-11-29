@@ -27,10 +27,10 @@ namespace RacingGame.Tests
                 Assert.IsNotNull(grab);
                 Assert.IsNotNull(ahamove);
 
-                Assert.AreEqual("Xanh SM", xanhSm.DisplayName);
-                Assert.AreEqual("Shopee Food", shopee.DisplayName);
-                Assert.AreEqual("Grab", grab.DisplayName);
-                Assert.AreEqual("Ahamove", ahamove.DisplayName);
+                Assert.AreEqual("Xanh Điện", xanhSm.DisplayName);
+                Assert.AreEqual("Giao Nhanh Cam", shopee.DisplayName);
+                Assert.AreEqual("Tốc Hành Xanh", grab.DisplayName);
+                Assert.AreEqual("Siêu Tốc Đêm", ahamove.DisplayName);
 
                 DriverBrandSkin[] brands =
                 {

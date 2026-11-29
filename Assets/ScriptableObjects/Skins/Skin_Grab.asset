@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: Skin_Grab
   m_EditorClassIdentifier: RacingGame::RacingGame.BikeSkinData
   skinId: 2
-  displayName: Grab
+  displayName: "T\u1ED1c H\xE0nh Xanh"
   tagline: "Tia ch\u1EDBp xanh l\xE1"
   primaryColor: {r: 0, g: 0.69, b: 0.31, a: 1}
   secondaryColor: {r: 0.9, g: 0.98, b: 0.92, a: 1}

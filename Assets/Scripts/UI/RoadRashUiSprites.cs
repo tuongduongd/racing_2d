@@ -21,6 +21,19 @@ namespace RacingGame
         private static Sprite _triangleSprite;
         private static Font _uiFont;
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticCaches()
+        {
+            _panelSprite = null;
+            _buttonSprite = null;
+            _dashboardSprite = null;
+            _gaugeDialSprite = null;
+            _needleSprite = null;
+            _dotSprite = null;
+            _triangleSprite = null;
+            _uiFont = null;
+        }
+
         public static Font GetUiFont()
         {
             if (_uiFont != null) return _uiFont;
@@ -61,6 +74,7 @@ namespace RacingGame
             CanvasScaler scaler = canvasObj.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1280f, 720f);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
             scaler.matchWidthOrHeight = 0.5f;
 
             canvasObj.AddComponent<GraphicRaycaster>();

@@ -682,6 +682,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: RacingGame::RacingGame.RaceAudioController
   isMuted: 0
   masterVolume: 0.45
+  bgmVolume: 0.28
+  sfxVolume: 1
 --- !u!114 &680330534
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -709,9 +711,9 @@ MonoBehaviour:
   customBannerSprite: {fileID: 0}
   customBannerTexture: {fileID: 0}
   lobbyBackgroundSprite: {fileID: 21300000, guid: 63bd9f28b8cffb84e860f7abb6ad0f94, type: 3}
-  customTmpFont: {fileID: 0}
-  bannerTitle: "ROAD RASH 2D: \u0110\u1EA0I CHI\u1EBEN SHIPPER"
-  bannerSubtitle: "XANH SM  \u2022  SHOPEE FOOD  \u2022  GRAB  \u2022  AHAMOVE"
+  customTmpFont: {fileID: 11400000, guid: 36b69790ed3b8fb448e926e3f350e86f, type: 2}
+  bannerTitle: "T\u1ED0C \u0110\u1ED8 \u0110\u01AF\u1EDCNG PH\u1ED0"
+  bannerSubtitle: "CHI\u1EBEN TH\u1EA6N GIAO H\xC0NG"
   isStandaloneLobbyScene: 0
   gameplaySceneName: SampleScene
 --- !u!114 &680330536
@@ -771,10 +773,13 @@ MonoBehaviour:
   environmentDecorator: {fileID: 680330530}
   obstacleSystem: {fileID: 680330529}
   policeController: {fileID: 680330528}
+  selectedMode: 0
   aiOpponentCount: 4
   totalLaps: 3
   countdownDuration: 3
   bikeCollisionRadius: 1.3
+  collisionRestitution: 0.68
+  collisionFriction: 0.28
   difficulty: 1
   startInMainMenu: 1
   defaultVehicleStats: {fileID: 0}
@@ -799,7 +804,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 6f73c4acbf0a42b4282986091bc624ee, type: 3}
   m_Name: 
   m_EditorClassIdentifier: RacingGame::RacingGame.PlayerDriver
-  driverName: Player
+  driverName: "B\u1EA1n"
   inputHandler: {fileID: 680330540}
 --- !u!114 &680330540
 MonoBehaviour:
@@ -975,6 +980,7 @@ MonoBehaviour:
   isPlayer: 1
   bikeColor: {r: 0.16, g: 0.44, b: 0.92, a: 1}
   activeSkin: {fileID: 0}
+  enableRoadRashPlayerHandling: 1
 --- !u!4 &2099585160
 Transform:
   m_ObjectHideFlags: 0

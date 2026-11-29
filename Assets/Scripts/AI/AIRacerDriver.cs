@@ -46,15 +46,25 @@ namespace RacingGame
         [SerializeField] private bool useCustomSeed;
         [SerializeField] private int seed;
 
+        private static readonly float[] SplineProbeOffsets = { 10f, 22f, 36f, 54f, 76f };
+
         private IReadOnlyList<Car> _allCars;
+        private Car _targetPlayer;
+        private TrackObstacleSystem _obstacleSystem;
         private float _noiseSeed;
         private float _stuckTimer;
         private float _dynamicAvoidOffset;
+        private float _tacticalLateralOffset;
+        private float _obstacleAvoidOffset;
+        private float _draftLevel;
+        private float _activePaceBoostMultiplier = 1f;
+        private float _combatDecisionCooldown;
         private float _simulationTime;
         private bool _hasSeed;
         private int _seed;
 
         public override bool UsesAiOffRoadRecovery => true;
+        public override float OnTrackPaceBoostMultiplier => _activePaceBoostMultiplier;
         public AINavigationMode NavigationMode => navigationMode;
         public int TargetWaypointIndex => targetWaypoint;
         public AIProfile Profile => profile;
@@ -162,6 +172,16 @@ namespace RacingGame
             _allCars = cars;
         }
 
+        public void SetTargetPlayer(Car playerCar)
+        {
+            _targetPlayer = playerCar;
+        }
+
+        public void SetObstacleSystem(TrackObstacleSystem system)
+        {
+            _obstacleSystem = system;
+        }
+
         public void SetMapCornerSpeedMultiplier(float multiplier)
         {
             _mapCornerSpeedMultiplier = Mathf.Clamp(multiplier, 0.75f, 1.35f);
@@ -172,6 +192,11 @@ namespace RacingGame
             targetWaypoint = 1;
             _stuckTimer = 0f;
             _dynamicAvoidOffset = 0f;
+            _tacticalLateralOffset = 0f;
+            _obstacleAvoidOffset = 0f;
+            _draftLevel = 0f;
+            _activePaceBoostMultiplier = 1f;
+            _combatDecisionCooldown = 0f;
             _simulationTime = 0f;
             if (_hasSeed)
             {
@@ -194,6 +219,7 @@ namespace RacingGame
             float decisionTime = _simulationTime;
             _simulationTime += dt;
             int wpCount = track.WaypointCount;
+            _combatDecisionCooldown = Mathf.Max(0f, _combatDecisionCooldown - dt);
 
             // 1. Stuck detection & automatic recovery
             if (car.Physics.Speed < stuckSpeedThreshold)
@@ -216,13 +242,6 @@ namespace RacingGame
                 _stuckTimer = 0f;
             }
 
-            // 2. Calculate lateral avoidance if another bike is directly ahead
-            float targetAvoid = ComputeAvoidanceOffset(car, track);
-            _dynamicAvoidOffset = Mathf.Lerp(_dynamicAvoidOffset, targetAvoid, 1f - Mathf.Exp(-4f * dt));
-
-            float maxOffset = Mathf.Max(track.LaneWidth * 0.35f, track.MaxLaneCenterOffset);
-            float clampedOffset = Mathf.Clamp(preferredLateralOffset + _dynamicAvoidOffset, -maxOffset, maxOffset);
-
             ResolveDrivingTuning(
                 out float effectiveSkill,
                 out float topSpeedFactor,
@@ -230,11 +249,44 @@ namespace RacingGame
                 out float brakeAggression,
                 out float throttleGain,
                 out float activeNoiseAmp,
-                out float activeNoiseFreq);
+                out float activeNoiseFreq,
+                out float defensiveBlockStrength,
+                out float combatAggression,
+                out float rubberBandStrength,
+                out float maxDraftBoost,
+                out float obstacleAwareness);
+
+            // 2. Calculate lateral avoidance, obstacle dodging & defensive blocking
+            float targetAvoid = ComputeAvoidanceOffset(car, track);
+            _dynamicAvoidOffset = Mathf.Lerp(_dynamicAvoidOffset, targetAvoid, 1f - Mathf.Exp(-4f * dt));
+
+            float targetObstacleAvoid = ComputeObstacleAvoidanceOffset(car, track, obstacleAwareness);
+            _obstacleAvoidOffset = Mathf.Lerp(_obstacleAvoidOffset, targetObstacleAvoid, 1f - Mathf.Exp(-7.5f * dt));
+
+            float targetBlockDelta = ComputeDefensiveBlockOffset(car, track, defensiveBlockStrength);
+            _tacticalLateralOffset = Mathf.Lerp(_tacticalLateralOffset, targetBlockDelta, 1f - Mathf.Exp(-6.5f * dt));
+
+            float maxOffset = Mathf.Max(track.LaneWidth * 0.35f, track.MaxLaneCenterOffset);
+            float combinedOffset = preferredLateralOffset + _tacticalLateralOffset + _dynamicAvoidOffset + _obstacleAvoidOffset;
+            if (Mathf.Abs(_obstacleAvoidOffset) > 0.25f)
+            {
+                combinedOffset = preferredLateralOffset + _obstacleAvoidOffset + _dynamicAvoidOffset;
+            }
+            else if (Mathf.Abs(_dynamicAvoidOffset) > 0.25f)
+            {
+                combinedOffset = preferredLateralOffset + _dynamicAvoidOffset;
+            }
+            float clampedOffset = Mathf.Clamp(combinedOffset, -maxOffset, maxOffset);
+
+            UpdateDraftingLevel(car, track, dt, maxDraftBoost);
+            float draftSpeedMult = 1f + _draftLevel * maxDraftBoost;
+            float paceMult = ComputeCompetitivePaceMultiplier(car, track, rubberBandStrength);
+            _activePaceBoostMultiplier = Mathf.Clamp(draftSpeedMult * paceMult, 0.90f, 1.35f);
 
             Vector2 aimPoint;
             float cornerTargetSpeed;
-            float effectiveTopSpeed = car.Physics.MaxSpeed * topSpeedFactor;
+            float effectiveTopSpeed = car.Physics.MaxSpeed * topSpeedFactor * draftSpeedMult * paceMult;
+            throttleGain *= Mathf.Lerp(1f, draftSpeedMult * paceMult, 0.85f);
             float adjustedCornerFloor = cornerSpeedFloor * _mapCornerSpeedMultiplier;
 
             if (navigationMode == AINavigationMode.SpeedAdaptiveWaypoint)
@@ -302,12 +354,14 @@ namespace RacingGame
             }
             else
             {
-                // Ease off throttle slightly if steering angle is very large
-                float steerThrottlePenalty = Mathf.Lerp(1f, 0.65f, Mathf.Abs(steer) * 0.5f);
+                // Skilled racers carry more throttle out of corners
+                float minSteerThrottle = Mathf.Lerp(0.68f, 0.90f, effectiveSkill);
+                float steerThrottlePenalty = Mathf.Lerp(1f, minSteerThrottle, Mathf.Abs(steer) * 0.5f);
                 throttle = throttleGain * steerThrottlePenalty;
             }
 
-            return new VehicleInput(throttle, brake, steer);
+            bool shouldKick = EvaluateCombatKick(car, track, combatAggression);
+            return new VehicleInput(throttle, brake, steer, shouldKick);
         }
 
         private void ComputeLegacyFixedGuidance(
@@ -486,10 +540,9 @@ namespace RacingGame
             float maxHorizonAngle = 0f;
             float brakingHorizon = Mathf.Clamp(forwardSpeed * 1.55f, 32f, 100f);
 
-            float[] probeOffsets = { 10f, 22f, 36f, 54f, 76f };
-            for (int i = 0; i < probeOffsets.Length; i++)
+            for (int i = 0; i < SplineProbeOffsets.Length; i++)
             {
-                float d = probeOffsets[i];
+                float d = SplineProbeOffsets[i];
                 if (d > brakingHorizon && i > 1) break;
 
                 SampleCorridorSmoothPath(track, (currentS + d) % totalLen, out _, out Vector2 aheadTan, out float cornerAngleHere);
@@ -530,7 +583,7 @@ namespace RacingGame
             cornerTargetSpeed = Mathf.Lerp(effectiveTopSpeed, adjustedCornerFloor, Mathf.Clamp01(effectiveBrakeFactor));
         }
 
-        private static void SampleCorridorSmoothPath(
+        public static void SampleCorridorSmoothPath(
             WaypointTrack track,
             float distanceAlongTrack,
             out Vector2 position,
@@ -617,17 +670,27 @@ namespace RacingGame
             out float brakeAggression,
             out float throttleGain,
             out float activeNoiseAmp,
-            out float activeNoiseFreq)
+            out float activeNoiseFreq,
+            out float defensiveBlockStrength,
+            out float combatAggression,
+            out float rubberBandStrength,
+            out float maxDraftBoost,
+            out float obstacleAwareness)
         {
             if (profile != null)
             {
                 effectiveSkill = Mathf.Clamp(profile.SkillLevel + skillOffset, 0.4f, 1.0f);
-                topSpeedFactor = Mathf.Clamp(profile.TopSpeedFactor + skillOffset * 0.25f, 0.5f, 1.05f);
-                cornerSpeedFloor = Mathf.Max(5f, profile.MinCornerSpeed + skillOffset * 12f);
+                topSpeedFactor = Mathf.Clamp(profile.TopSpeedFactor + skillOffset * 0.25f, 0.5f, 1.35f);
+                cornerSpeedFloor = Mathf.Max(5f, profile.MinCornerSpeed + skillOffset * 14f);
                 brakeAggression = Mathf.Clamp(profile.CornerBrakeAggression - skillOffset * 0.4f, 0.5f, 1.4f);
-                throttleGain = Mathf.Clamp(profile.ThrottleScale + skillOffset * 0.25f, 0.5f, 1.05f);
+                throttleGain = Mathf.Clamp(profile.ThrottleScale + skillOffset * 0.25f, 0.5f, 1.30f);
                 activeNoiseAmp = profile.NoiseAmplitude;
                 activeNoiseFreq = profile.NoiseFrequency;
+                defensiveBlockStrength = profile.DefensiveBlockStrength;
+                combatAggression = profile.CombatAggression;
+                rubberBandStrength = profile.RubberBandStrength;
+                maxDraftBoost = profile.DraftBoostFactor;
+                obstacleAwareness = profile.ObstacleAwareness;
                 return;
             }
 
@@ -638,6 +701,157 @@ namespace RacingGame
             throttleGain = Mathf.Clamp01(effectiveSkill * 1.05f);
             activeNoiseAmp = noiseAmplitude;
             activeNoiseFreq = noiseFrequency;
+            defensiveBlockStrength = 0f;
+            combatAggression = 0f;
+            rubberBandStrength = 0f;
+            maxDraftBoost = 0f;
+            obstacleAwareness = 0.7f;
+        }
+
+        private float ComputeObstacleAvoidanceOffset(Car self, WaypointTrack track, float awareness)
+        {
+            if (_obstacleSystem == null || awareness <= 0.05f) return 0f;
+
+            IReadOnlyList<TrackObstacle> obstacles = _obstacleSystem.Obstacles;
+            if (obstacles == null || obstacles.Count == 0) return 0f;
+
+            float totalLen = track.TotalLength;
+            if (totalLen <= 1f) return 0f;
+
+            float lookAhead = Mathf.Lerp(18f, 32f, awareness);
+            float bestDz = lookAhead;
+            float targetDelta = 0f;
+            float edgeThreshold = track.TrackWidth * 0.25f;
+
+            for (int i = 0; i < obstacles.Count; i++)
+            {
+                TrackObstacle obs = obstacles[i];
+                if (obs == null || !obs.IsActive) continue;
+
+                float dz = PoliceRacerDriver.SignedTrackDelta(self.TrackDistance, obs.TrackDistance, totalLen);
+                if (dz <= 0.8f || dz >= bestDz) continue;
+
+                float avoidHalfWidth = obs.HitRadius + 1.35f;
+                float dLat = obs.LateralOffset - self.LateralOffset;
+                if (Mathf.Abs(dLat) < avoidHalfWidth)
+                {
+                    bestDz = dz;
+                    float passSign = Mathf.Abs(obs.LateralOffset) > edgeThreshold
+                        ? -Mathf.Sign(obs.LateralOffset)
+                        : (dLat >= 0f ? -1f : 1f);
+                    float safePassLat = obs.LateralOffset + passSign * (avoidHalfWidth + 1.1f);
+                    targetDelta = safePassLat - preferredLateralOffset;
+                }
+            }
+
+            return targetDelta;
+        }
+
+        private float ComputeDefensiveBlockOffset(Car self, WaypointTrack track, float blockStrength)
+        {
+            if (_targetPlayer == null || blockStrength <= 0.05f) return 0f;
+
+            float totalLen = track.TotalLength;
+            if (totalLen <= 1f) return 0f;
+
+            float dzToPlayer = PoliceRacerDriver.SignedTrackDelta(self.TrackDistance, _targetPlayer.TrackDistance, totalLen);
+            if (dzToPlayer < -1.2f && dzToPlayer > -18f && _targetPlayer.Physics.Speed >= self.Physics.Speed - 4f)
+            {
+                float proxBlend = Mathf.Clamp01(1f - Mathf.Abs(dzToPlayer) / 18f) * blockStrength;
+                float safeMaxOffset = Mathf.Max(0.5f, track.MaxLaneCenterOffset);
+                float desiredPlayerLine = Mathf.Clamp(_targetPlayer.LateralOffset, -safeMaxOffset, safeMaxOffset);
+                float targetLat = Mathf.Lerp(preferredLateralOffset, desiredPlayerLine, proxBlend);
+                return targetLat - preferredLateralOffset;
+            }
+
+            return 0f;
+        }
+
+        private void UpdateDraftingLevel(Car self, WaypointTrack track, float dt, float maxDraftBoost)
+        {
+            if (profile == null || _allCars == null || _allCars.Count <= 1 || maxDraftBoost <= 0.001f)
+            {
+                _draftLevel = Mathf.Max(0f, _draftLevel - 1.8f * dt);
+                return;
+            }
+
+            float totalLen = track.TotalLength;
+            if (totalLen <= 1f)
+            {
+                _draftLevel = Mathf.Max(0f, _draftLevel - 1.8f * dt);
+                return;
+            }
+
+            bool isDrafting = false;
+            for (int i = 0; i < _allCars.Count; i++)
+            {
+                Car other = _allCars[i];
+                if (other == null || other == self || !other.gameObject.activeInHierarchy) continue;
+
+                float dz = PoliceRacerDriver.SignedTrackDelta(self.TrackDistance, other.TrackDistance, totalLen);
+                if (dz >= 3.0f && dz <= 18.0f && Mathf.Abs(other.LateralOffset - self.LateralOffset) <= 2.3f)
+                {
+                    isDrafting = true;
+                    break;
+                }
+            }
+
+            if (isDrafting)
+            {
+                _draftLevel = Mathf.Min(1f, _draftLevel + 1.4f * dt);
+            }
+            else
+            {
+                _draftLevel = Mathf.Max(0f, _draftLevel - 1.8f * dt);
+            }
+        }
+
+        private float ComputeCompetitivePaceMultiplier(Car self, WaypointTrack track, float rubberBandStrength)
+        {
+            if (_targetPlayer == null || profile == null || rubberBandStrength <= 0.01f) return 1f;
+
+            float totalLen = track.TotalLength;
+            if (totalLen <= 1f) return 1f;
+
+            float dzToPlayer = PoliceRacerDriver.SignedTrackDelta(self.TrackDistance, _targetPlayer.TrackDistance, totalLen);
+            if (dzToPlayer > 6f)
+            {
+                float behindRatio = Mathf.Clamp01((dzToPlayer - 6f) / 65f);
+                return 1f + behindRatio * rubberBandStrength * 0.28f;
+            }
+
+            if (dzToPlayer < -50f)
+            {
+                return profile.Difficulty switch
+                {
+                    DifficultyLevel.Easy => 0.94f,
+                    DifficultyLevel.Normal => 0.97f,
+                    _ => 1.00f
+                };
+            }
+
+            return 1f;
+        }
+
+        private bool EvaluateCombatKick(Car self, WaypointTrack track, float combatAggression)
+        {
+            if (_targetPlayer == null || combatAggression <= 0.05f || _combatDecisionCooldown > 0f || !self.CanKick)
+            {
+                return false;
+            }
+
+            float totalLen = track.TotalLength;
+            if (totalLen <= 1f || self.Physics.Speed <= 8f) return false;
+
+            float dzToPlayer = PoliceRacerDriver.SignedTrackDelta(self.TrackDistance, _targetPlayer.TrackDistance, totalLen);
+            float dLat = Mathf.Abs(_targetPlayer.LateralOffset - self.LateralOffset);
+            if (Mathf.Abs(dzToPlayer) <= 3.2f && dLat <= 3.4f)
+            {
+                _combatDecisionCooldown = Mathf.Lerp(4.2f, 0.95f, combatAggression);
+                return true;
+            }
+
+            return false;
         }
 
         private float ComputeAvoidanceOffset(Car self, WaypointTrack track)

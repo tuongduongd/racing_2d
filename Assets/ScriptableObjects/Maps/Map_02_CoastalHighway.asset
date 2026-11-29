@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: RacingGame::RacingGame.TrackDefinition
   mapId: coastal_highway
   displayName: "\u0110\u1EA1i L\u1ED9 Ven Bi\u1EC3n"
-  description: "\u0110\u1EA1i l\u1ED9 r\u1ED9ng 6 l\xE0n t\u1ED1c \u0111\u1ED9 cao ven bi\u1EC3n, cua d\xE0i m\u01B0\u1EE3t v\xE0 nhi\u1EC1u xe tranh l\xE0n."
+  description: "\u0110\u1EA1i l\u1ED9 6 l\xE0n ven bi\u1EC3n, cua d\xE0i t\u1ED1c \u0111\u1ED9 cao."
   difficultyStars: 3
   previewBannerSprite: {fileID: 21300000, guid: 3d243b3fa6f03224c9815fcbe6e39ec0, type: 3}
   unlockedByDefault: 1

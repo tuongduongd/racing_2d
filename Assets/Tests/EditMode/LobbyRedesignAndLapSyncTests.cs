@@ -242,11 +242,11 @@ namespace RacingGame.Tests
 
                 raceHud.RefreshHudImmediate(GameFlowState.Racing);
 
-                Assert.AreEqual("1st", raceHud.CurrentRankText);
+                Assert.AreEqual("#1", raceHud.CurrentRankText);
                 Assert.AreEqual("000", raceHud.CurrentSpeedText);
-                Assert.AreEqual("G1", raceHud.CurrentGearText);
-                Assert.AreEqual("ON ROAD", raceHud.CurrentTrackStateText);
-                Assert.AreEqual("LAP 1/3", raceHud.CurrentLapText);
+                Assert.AreEqual("Số 1", raceHud.CurrentGearText);
+                Assert.AreEqual("Trên đường", raceHud.CurrentTrackStateText);
+                Assert.AreEqual("Vòng 1/3", raceHud.CurrentLapText);
                 Assert.AreEqual("00:00.00", raceHud.CurrentTimerText);
                 Assert.AreEqual(2, raceHud.LeaderboardRowCount);
                 Assert.GreaterOrEqual(raceHud.MinimapDotCount, 1);
@@ -264,7 +264,7 @@ namespace RacingGame.Tests
                 obsSystem.AddManualObstacle(ObstacleKind.OilBarrel, playerCar.TrackDistance, playerCar.LateralOffset, 2.5f);
                 obsSystem.StepObstacles(track, new[] { playerCar }, 0.02f);
                 Assert.IsTrue(raceHud.IsFlashVisible, "ObstacleHit should activate the tactical flash banner.");
-                StringAssert.Contains("VA CHẠM", raceHud.CurrentFlashText);
+                StringAssert.Contains("Va chạm", raceHud.CurrentFlashText);
 
                 // Verify OnDisable cleanly unsubscribes all Observer events
                 // (In EditMode without PlayMode loop, invoke Unity lifecycle callbacks explicitly)
@@ -377,7 +377,7 @@ namespace RacingGame.Tests
                     labelSet.Add(modalLabels[i].text);
                 }
 
-                string[] expectedKeys = { "W / ↑", "S / ↓", "A / D", "SPACE", "M", "R", "ESC / P" };
+                string[] expectedKeys = { "W / ↑", "S / ↓", "A / D", "Phím Cách", "M", "R", "Esc / P" };
                 for (int i = 0; i < expectedKeys.Length; i++)
                 {
                     Assert.IsTrue(labelSet.Contains(expectedKeys[i]), $"Missing real key binding '{expectedKeys[i]}' in Controls modal.");
@@ -404,8 +404,8 @@ namespace RacingGame.Tests
                 raceHud.RefreshHudImmediate(GameFlowState.Finished);
                 Assert.IsTrue(raceHud.IsResultsVisible);
                 Assert.AreEqual(2, raceHud.ResultRowCount);
-                StringAssert.Contains("+$", raceHud.CurrentPrizeText);
-                StringAssert.Contains("Tổng tiền: $", raceHud.CurrentPrizeText);
+                StringAssert.Contains("xu", raceHud.CurrentPrizeText);
+                StringAssert.Contains("Tổng:", raceHud.CurrentPrizeText);
                 Assert.IsNotNull(raceHud.ResultsRetryButton);
                 Assert.IsNotNull(raceHud.ResultsGarageButton);
                 Assert.IsNotNull(raceHud.ResultsMenuButton);
@@ -444,6 +444,152 @@ namespace RacingGame.Tests
             Assert.IsFalse(
                 System.IO.File.Exists("Assets/Welcome/Welcome2DScript.cs"),
                 "Template dead code Welcome2DScript.cs must be removed.");
+        }
+
+        [Test]
+        public void VietnameseLocalizationAndTypographyAudit_ZeroEnglishStrings_AllFontsCrispAndMin14Px()
+        {
+            // 1. Verify persistent build-safe TMP Font Stack (SDF16 static primary + SemiBold weight)
+            TMP_FontAsset primaryFont = Resources.Load<TMP_FontAsset>(LobbyUiBuilder.BundledTmpFontResourcePath);
+            TMP_FontAsset semiBoldFont = Resources.Load<TMP_FontAsset>(LobbyUiBuilder.BundledSemiBoldFontResourcePath);
+            Assert.IsNotNull(primaryFont, "Bundled VietnameseUI_SDF must be loadable from Resources.");
+            Assert.IsNotNull(semiBoldFont, "Bundled VietnameseUI_SemiBold_SDF must be loadable from Resources.");
+            Assert.AreEqual(AtlasPopulationMode.Static, primaryFont.atlasPopulationMode, "Primary Vietnamese TMP font must be Static.");
+            Assert.AreEqual(UnityEngine.TextCore.LowLevel.GlyphRenderMode.SDF16, primaryFont.atlasRenderMode, "Primary static 72pt TMP font must use SDF16.");
+            Assert.AreEqual(UnityEngine.TextCore.LowLevel.GlyphRenderMode.SDF16, semiBoldFont.atlasRenderMode, "SemiBold static 72pt TMP font must use SDF16.");
+            Assert.AreEqual(1.0f, primaryFont.faceInfo.scale, 0.001f, "Primary TMP font faceInfo.scale must be 1.0.");
+            Assert.IsTrue(LobbyUiBuilder.HasFullVietnameseGlyphSupport(primaryFont), "Primary static Vietnamese font must cover all Vietnamese glyphs.");
+            Assert.IsTrue(LobbyUiBuilder.HasFullVietnameseGlyphSupport(semiBoldFont), "SemiBold static Vietnamese font must cover all Vietnamese glyphs.");
+            Assert.IsNotNull(primaryFont.fontWeightTable[7].regularTypeface, "Bold weight (700) must reference SemiBold Vietnamese font asset.");
+            Assert.IsNotNull(LobbyUiBuilder.GetHudShadowMaterial(semiBold: false), "HUD shadow material preset must exist.");
+            Assert.IsNotNull(LobbyUiBuilder.GetHudShadowMaterial(semiBold: true), "SemiBold HUD shadow material preset must exist.");
+
+            string[] forbiddenEnglishTokens =
+            {
+                "ROAD RASH", "PLAY", "PAUSE", "RESUME", "RESTART", "QUIT", "LOBBY",
+                "GARAGE", "WORKSHOP", "TUNING", "TELEMETRY", "THROTTLE", "BRAKE", "STEER",
+                "KICK", "MUTE", "ON ROAD", "OFF-ROAD", "LAP ", "BEST LAP", "SPEED", "WANTED",
+                "HEAT ", "BUSTED", "RADAR", "TRACK", "LIVE", "SKIN", "ARCADE", "EDITION",
+                "RACE SETTINGS", "GAME MODE", "(EASY)", "(NORMAL)", "(HARD)", "POWER",
+                "MAXSPEED", "(ENGINE)", "(BRAKES)", "(GRIP)", "(WEIGHT)", "CRT", "SCANLINE",
+                "SPACE", "SHIPPER", "NEON", "CYAN", "RESORT", "WAYPOINT", "MENU", "WRONG WAY",
+                "POSITION", "ESCAPED", "SURVIVAL MODE", "PODIUM", "DISPATCH", "TIMESCALE"
+            };
+
+            var host = new GameObject("LocalizationAuditHost");
+            var trackGo = new GameObject("AuditTrack");
+            var playerGo = new GameObject("AuditPlayer");
+            GameMenuUI menuUi = null;
+            RaceHUD raceHud = null;
+            PauseMenuUI pauseUi = null;
+
+            try
+            {
+                var track = trackGo.AddComponent<WaypointTrack>();
+                track.BuildDefaultCircuit();
+                Vector2 wp0 = track.GetWaypoint(0);
+                Vector2 dir0 = track.GetTrackDirection(0);
+                float heading = Mathf.Atan2(dir0.y, dir0.x);
+
+                var playerCar = playerGo.AddComponent<Car>();
+                var playerDriver = playerGo.AddComponent<PlayerDriver>();
+                playerDriver.SetDriverName("Bạn");
+                playerCar.Initialize(playerDriver, wp0, heading, track);
+
+                var gm = host.AddComponent<GameManager>();
+                var lapMgr = host.AddComponent<LapCheckpointManager>();
+                lapMgr.Initialize(track, new[] { playerCar }, 3);
+
+                menuUi = host.AddComponent<GameMenuUI>();
+                menuUi.InitializeStandaloneLobby();
+                Assert.AreEqual(
+                    UnityEngine.UI.CanvasScaler.ScreenMatchMode.Expand,
+                    menuUi.MenuCanvas.GetComponent<UnityEngine.UI.CanvasScaler>().screenMatchMode,
+                    "MenuCanvas must use ScreenMatchMode.Expand so non-16:9 screens never clip.");
+
+                Assert.IsTrue(menuUi.OuterQuitButton.gameObject.activeSelf, "Quit button should be visible on Lobby.");
+                menuUi.OpenSkinSelector();
+                Assert.IsFalse(menuUi.OuterQuitButton.gameObject.activeSelf, "Quit button must hide when SkinSelector modal is open to avoid overlapping wallet.");
+                menuUi.CloseSkinSelector();
+                Assert.IsTrue(menuUi.OuterQuitButton.gameObject.activeSelf, "Quit button should restore when SkinSelector closes.");
+                menuUi.OpenGarageFromLobby();
+                Assert.IsFalse(menuUi.OuterQuitButton.gameObject.activeSelf, "Quit button must hide when Garage is open.");
+                menuUi.CloseGarageToLobby();
+
+                pauseUi = host.AddComponent<PauseMenuUI>();
+                pauseUi.Bind(gm);
+                Assert.AreEqual(
+                    UnityEngine.UI.CanvasScaler.ScreenMatchMode.Expand,
+                    pauseUi.PauseCanvas.GetComponent<UnityEngine.UI.CanvasScaler>().screenMatchMode,
+                    "PauseCanvas must use ScreenMatchMode.Expand.");
+                gm.TransitionTo(GameFlowState.Racing);
+                gm.PauseGame();
+                Assert.IsTrue(pauseUi.PauseCard.activeSelf, "PauseCard must be visible while paused.");
+                pauseUi.OpenControlsModal();
+                Assert.IsFalse(pauseUi.PauseCard.activeSelf, "PauseCard must hide behind ControlsModal so it cannot bleed through.");
+                pauseUi.CloseControlsModal();
+                Assert.IsTrue(pauseUi.PauseCard.activeSelf, "PauseCard must restore after closing ControlsModal.");
+                pauseUi.OpenControlsModal();
+
+                raceHud = host.AddComponent<RaceHUD>();
+                raceHud.Bind(gm, playerCar, lapMgr, track);
+                Assert.AreEqual(
+                    UnityEngine.UI.CanvasScaler.ScreenMatchMode.Expand,
+                    raceHud.HudCanvas.GetComponent<UnityEngine.UI.CanvasScaler>().screenMatchMode,
+                    "HudCanvas must use ScreenMatchMode.Expand.");
+                gm.SetGameMode(GameModeType.ClassicRace);
+                raceHud.RefreshHudImmediate(GameFlowState.Racing);
+                Assert.IsTrue(raceHud.IsLeaderboardVisible, "ClassicRace must display Leaderboard.");
+                gm.SetGameMode(GameModeType.WantedPursuit);
+                raceHud.RefreshHudImmediate(GameFlowState.Racing);
+                Assert.IsFalse(raceHud.IsLeaderboardVisible, "WantedPursuit endless mode must hide Classic lap Leaderboard.");
+                gm.SetGameMode(GameModeType.ClassicRace);
+                raceHud.RefreshHudImmediate(GameFlowState.Racing);
+                raceHud.RefreshHudImmediate(GameFlowState.Finished);
+
+                var allTexts = new System.Collections.Generic.List<TMP_Text>();
+                if (menuUi.MenuCanvas != null) allTexts.AddRange(menuUi.MenuCanvas.GetComponentsInChildren<TMP_Text>(true));
+                if (pauseUi.PauseCanvas != null) allTexts.AddRange(pauseUi.PauseCanvas.GetComponentsInChildren<TMP_Text>(true));
+                if (raceHud.HudCanvas != null) allTexts.AddRange(raceHud.HudCanvas.GetComponentsInChildren<TMP_Text>(true));
+
+                Assert.GreaterOrEqual(allTexts.Count, 40, "Audit must inspect all TMP_Text elements across Lobby, Garage, Pause, and HUD.");
+
+                for (int i = 0; i < allTexts.Count; i++)
+                {
+                    TMP_Text t = allTexts[i];
+                    Assert.GreaterOrEqual(
+                        t.fontSize,
+                        LobbyUiBuilder.FontCaption,
+                        $"UI text '{t.name}' ('{t.text}') has fontSize {t.fontSize} < minimum {LobbyUiBuilder.FontCaption}px.");
+
+                    string content = t.text ?? string.Empty;
+                    string upper = content.ToUpperInvariant();
+                    for (int f = 0; f < forbiddenEnglishTokens.Length; f++)
+                    {
+                        Assert.IsFalse(
+                            upper.Contains(forbiddenEnglishTokens[f]),
+                            $"Found untranslated English token '{forbiddenEnglishTokens[f]}' in '{t.name}': '{content}'");
+                    }
+
+                    if (!string.IsNullOrEmpty(content))
+                    {
+                        bool hasAll = primaryFont.HasCharacters(content, out uint[] missing, false, true) &&
+                                      (missing == null || missing.Length == 0);
+                        Assert.IsTrue(
+                            hasAll,
+                            $"TMP_Text '{t.name}' contains characters missing from static Vietnamese font: '{content}'");
+                    }
+                }
+            }
+            finally
+            {
+                Time.timeScale = 1f;
+                if (menuUi != null && menuUi.MenuCanvas != null) Object.DestroyImmediate(menuUi.MenuCanvas.gameObject);
+                if (raceHud != null && raceHud.HudCanvas != null) Object.DestroyImmediate(raceHud.HudCanvas.gameObject);
+                Object.DestroyImmediate(host);
+                Object.DestroyImmediate(playerGo);
+                Object.DestroyImmediate(trackGo);
+            }
         }
     }
 }

@@ -30,6 +30,11 @@ namespace RacingGame
         private Vector2 _previousPosition;
         private float _previousTrackDistance;
         private float _previousLateralOffset;
+        private float _visualTrackDistance;
+        private float _previousVisualTrackDistance;
+        private float _visualLateralOffset;
+        private float _previousVisualLateralOffset;
+        private WaypointTrack _lastTrack;
         private float _previousHeading;
         private float _previousLeanAngle;
 
@@ -92,6 +97,34 @@ namespace RacingGame
         public float GetInterpolatedLateralOffset(float alpha)
         {
             return Mathf.Lerp(_previousLateralOffset, _lateralOffset, Mathf.Clamp01(alpha));
+        }
+
+        /// <summary>
+        /// Continuous spline-tracked distance for smooth pseudo-3D rendering of opponents & police
+        /// without polygonal corner vertex freezes or angle-bisector jumps.
+        /// </summary>
+        public float GetSmoothRenderTrackDistance(float alpha, WaypointTrack track)
+        {
+            if (IsRoadRashArcadeActive || track == null || track.TotalLength <= 0.01f)
+            {
+                return GetInterpolatedTrackDistance(alpha, track);
+            }
+
+            float t = Mathf.Clamp01(alpha);
+            float totalLen = track.TotalLength;
+            float delta = _visualTrackDistance - _previousVisualTrackDistance;
+            if (delta < -totalLen * 0.5f) delta += totalLen;
+            else if (delta > totalLen * 0.5f) delta -= totalLen;
+            return track.WrapDistance(_previousVisualTrackDistance + delta * t);
+        }
+
+        public float GetSmoothRenderLateralOffset(float alpha)
+        {
+            if (IsRoadRashArcadeActive)
+            {
+                return GetInterpolatedLateralOffset(alpha);
+            }
+            return Mathf.Lerp(_previousVisualLateralOffset, _visualLateralOffset, Mathf.Clamp01(alpha));
         }
 
         public float GetInterpolatedHeading(float alpha)
@@ -163,6 +196,7 @@ namespace RacingGame
         public void Initialize(Driver driver, Vector2 startPos, float startHeadingRad, WaypointTrack track)
         {
             _driver = driver;
+            _lastTrack = track;
             physics.Reset(startPos, startHeadingRad);
             _previousPosition = startPos;
             _leanAngle = 0f;
@@ -176,12 +210,14 @@ namespace RacingGame
 
             UpdateTrackProjection(track);
             SyncArcadeFrenetFromTrack(track, physics.Velocity);
+            SnapVisualCoordinatesToProjection();
             SyncPreviousInterpolationState();
             SyncTransform();
         }
 
         public void ResetToTrackPoint(Vector2 pos, float headingRad, WaypointTrack track)
         {
+            _lastTrack = track;
             physics.Reset(pos, headingRad);
             _previousPosition = pos;
             _leanAngle = 0f;
@@ -189,12 +225,14 @@ namespace RacingGame
             ResetCombatState();
             UpdateTrackProjection(track);
             SyncArcadeFrenetFromTrack(track, physics.Velocity);
+            SnapVisualCoordinatesToProjection();
             SyncPreviousInterpolationState();
             SyncTransform();
         }
 
         public void RestoreRuntimeState(Vector2 pos, Vector2 velocity, float headingRad, WaypointTrack track)
         {
+            _lastTrack = track;
             physics.Reset(pos, headingRad);
             physics.SetVelocity(velocity);
             _previousPosition = pos;
@@ -203,6 +241,7 @@ namespace RacingGame
             ResetCombatState();
             UpdateTrackProjection(track);
             SyncArcadeFrenetFromTrack(track, velocity);
+            SnapVisualCoordinatesToProjection();
             SyncPreviousInterpolationState();
             SyncTransform();
         }
@@ -244,9 +283,19 @@ namespace RacingGame
         {
             _previousTrackDistance = _trackDistance;
             _previousLateralOffset = _lateralOffset;
+            _previousVisualTrackDistance = _visualTrackDistance;
+            _previousVisualLateralOffset = _visualLateralOffset;
             _previousHeading = physics.Heading;
             _previousLeanAngle = _leanAngle;
             _previousAirHeight = _airHeight;
+        }
+
+        private void SnapVisualCoordinatesToProjection()
+        {
+            _visualTrackDistance = _trackDistance;
+            _previousVisualTrackDistance = _trackDistance;
+            _visualLateralOffset = _lateralOffset;
+            _previousVisualLateralOffset = _lateralOffset;
         }
 
         public bool TryStartKick(int direction, float duration = 0.34f, float cooldown = 0.58f)
@@ -350,6 +399,8 @@ namespace RacingGame
                 physics.SetPosition(newPos);
                 _trackDistance = newDist;
                 _lateralOffset = newLat;
+                _visualTrackDistance = newDist;
+                _visualLateralOffset = newLat;
                 _isOnTrack = Mathf.Abs(newLat) <= track.TrackWidth * 0.5f;
                 _lastArcadeTangent = updatedTangent;
                 roadTangent = updatedTangent;
@@ -407,6 +458,7 @@ namespace RacingGame
         public void StepPhysics(float dt, WaypointTrack track)
         {
             if (physics == null || dt <= 0f) return;
+            if (track != null) _lastTrack = track;
 
             if (_kickTimer > 0f) _kickTimer = Mathf.Max(0f, _kickTimer - dt);
             if (_kickCooldownTimer > 0f) _kickCooldownTimer = Mathf.Max(0f, _kickCooldownTimer - dt);
@@ -443,6 +495,8 @@ namespace RacingGame
             if (track != null && IsRoadRashArcadeActive)
             {
                 StepRoadRashArcadePhysics(dt, track, throttle);
+                _visualTrackDistance = _trackDistance;
+                _visualLateralOffset = _lateralOffset;
             }
             else
             {
@@ -451,7 +505,7 @@ namespace RacingGame
 
                 if (track != null)
                 {
-                    TrackProjection proj = track.ProjectPosition(physics.Position);
+                    TrackProjection proj = track.ProjectPositionNearSegment(physics.Position, _currentWaypointIndex, 2);
                     _isOnTrack = proj.isOnTrack;
                     _currentWaypointIndex = proj.segmentIndex;
                     _trackDistance = proj.distanceAlongTrack;
@@ -467,7 +521,14 @@ namespace RacingGame
                     }
                     else if (_isOnTrack)
                     {
-                        physics.SetSurfaceModifier(hazardDrag, 1f, hazardCap);
+                        float paceBoost = (_driver != null && !isPlayer)
+                            ? Mathf.Clamp(_driver.OnTrackPaceBoostMultiplier, 0.90f, 1.35f)
+                            : 1f;
+                        physics.SetSurfaceModifier(hazardDrag / paceBoost, 1f, Mathf.Min(1.40f, hazardCap * paceBoost));
+                        if (paceBoost > 1.01f && throttle > 0.5f && _lastInput.brake < 0.05f && _collisionKnockbackTimer <= 0f)
+                        {
+                            physics.ApplyVelocityImpulse(physics.Forward * ((paceBoost - 1f) * 14f * dt));
+                        }
                     }
                     else
                     {
@@ -520,7 +581,8 @@ namespace RacingGame
                 if (track != null)
                 {
                     EnforceOuterBarrier(track, dt);
-                    UpdateTrackProjection(track);
+                    UpdateTrackProjectionLocal(track);
+                    AdvanceContinuousVisualCoordinates(track, dt);
                 }
             }
 
@@ -664,7 +726,21 @@ namespace RacingGame
                 Vector2 lastRight = new Vector2(_lastArcadeTangent.y, -_lastArcadeTangent.x);
                 _trackDistance += Vector2.Dot(worldDeltaPos, _lastArcadeTangent);
                 _lateralOffset += Vector2.Dot(worldDeltaPos, lastRight);
+                _visualTrackDistance = _trackDistance;
+                _visualLateralOffset = _lateralOffset;
                 _arcadeLateralVel = Vector2.Dot(physics.Velocity, lastRight);
+            }
+            else if (_lastTrack != null)
+            {
+                UpdateTrackProjectionLocal(_lastTrack);
+                Vector2 tan = _lastTrack.SampleAtDistance(_visualTrackDistance).tangent;
+                if (tan.sqrMagnitude > 0.0001f)
+                {
+                    tan.Normalize();
+                    Vector2 right = new Vector2(tan.y, -tan.x);
+                    _visualTrackDistance = _lastTrack.WrapDistance(_visualTrackDistance + Vector2.Dot(worldDeltaPos, tan));
+                    _visualLateralOffset += Vector2.Dot(worldDeltaPos, right);
+                }
             }
 
             float impactDeltaSpeed = worldVelocityDelta.magnitude;
@@ -698,14 +774,28 @@ namespace RacingGame
                 Vector2 lastRight = new Vector2(_lastArcadeTangent.y, -_lastArcadeTangent.x);
                 _trackDistance += Vector2.Dot(worldDeltaPos, _lastArcadeTangent);
                 _lateralOffset += Vector2.Dot(worldDeltaPos, lastRight);
+                _visualTrackDistance = _trackDistance;
+                _visualLateralOffset = _lateralOffset;
                 _arcadeLateralVel = Vector2.Dot(physics.Velocity, lastRight);
+            }
+            else if (_lastTrack != null)
+            {
+                UpdateTrackProjectionLocal(_lastTrack);
+                Vector2 tan = _lastTrack.SampleAtDistance(_visualTrackDistance).tangent;
+                if (tan.sqrMagnitude > 0.0001f)
+                {
+                    tan.Normalize();
+                    Vector2 right = new Vector2(tan.y, -tan.x);
+                    _visualTrackDistance = _lastTrack.WrapDistance(_visualTrackDistance + Vector2.Dot(worldDeltaPos, tan));
+                    _visualLateralOffset += Vector2.Dot(worldDeltaPos, right);
+                }
             }
             SyncTransform();
         }
 
         private void EnforceOuterBarrier(WaypointTrack track, float dt)
         {
-            TrackProjection proj = track.ProjectPosition(physics.Position);
+            TrackProjection proj = track.ProjectPositionNearSegment(physics.Position, _currentWaypointIndex, 2);
             float maxLateral = track.MaxOffRoadWidth * 0.5f;
             if (Mathf.Abs(proj.lateralOffset) > maxLateral)
             {
@@ -762,6 +852,48 @@ namespace RacingGame
             _currentWaypointIndex = proj.segmentIndex;
             _trackDistance = proj.distanceAlongTrack;
             _lateralOffset = proj.lateralOffset;
+        }
+
+        private void UpdateTrackProjectionLocal(WaypointTrack track)
+        {
+            if (track == null) return;
+            TrackProjection proj = track.ProjectPositionNearSegment(physics.Position, _currentWaypointIndex, 2);
+            _isOnTrack = proj.isOnTrack;
+            _currentWaypointIndex = proj.segmentIndex;
+            _trackDistance = proj.distanceAlongTrack;
+            _lateralOffset = proj.lateralOffset;
+        }
+
+        private void AdvanceContinuousVisualCoordinates(WaypointTrack track, float dt)
+        {
+            if (track == null || track.TotalLength <= 1f)
+            {
+                _visualTrackDistance = _trackDistance;
+                _visualLateralOffset = _lateralOffset;
+                return;
+            }
+
+            float totalLen = track.TotalLength;
+            TrackSample sample = track.SampleAtDistance(_visualTrackDistance);
+            Vector2 smoothTan = sample.tangent.sqrMagnitude > 0.0001f
+                ? sample.tangent.normalized
+                : track.GetTrackDirection(_currentWaypointIndex);
+            float alongSpeed = Vector2.Dot(physics.Velocity, smoothTan);
+            float predictedS = track.WrapDistance(_visualTrackDistance + alongSpeed * dt);
+
+            float sError = PoliceRacerDriver.SignedTrackDelta(predictedS, _trackDistance, totalLen);
+            if (Mathf.Abs(sError) > 25f)
+            {
+                SnapVisualCoordinatesToProjection();
+                return;
+            }
+
+            float maxCorrection = Mathf.Max(4.5f, physics.Speed * 0.30f) * dt;
+            float correction = Mathf.Clamp(sError * (1f - Mathf.Exp(-5.5f * dt)), -maxCorrection, maxCorrection);
+            _visualTrackDistance = track.WrapDistance(predictedS + correction);
+
+            float latBlend = 1f - Mathf.Exp(-10f * dt);
+            _visualLateralOffset = Mathf.Lerp(_visualLateralOffset, _lateralOffset, latBlend);
         }
 
         private void SyncTransform()

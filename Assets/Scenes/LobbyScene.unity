@@ -316,6 +316,7 @@ MonoBehaviour:
   isPlayer: 1
   bikeColor: {r: 0.16, g: 0.44, b: 0.92, a: 1}
   activeSkin: {fileID: 11400000, guid: f276be12787d1564bb8020781a6f6992, type: 2}
+  enableRoadRashPlayerHandling: 1
 --- !u!4 &255995034
 Transform:
   m_ObjectHideFlags: 0
@@ -366,9 +367,9 @@ MonoBehaviour:
   customBannerSprite: {fileID: 0}
   customBannerTexture: {fileID: 0}
   lobbyBackgroundSprite: {fileID: 21300000, guid: 63bd9f28b8cffb84e860f7abb6ad0f94, type: 3}
-  customTmpFont: {fileID: 0}
-  bannerTitle: "ROAD RASH 2D: \u0110\u1EA0I CHI\u1EBEN SHIPPER"
-  bannerSubtitle: "XANH SM  \u2022  SHOPEE FOOD  \u2022  GRAB  \u2022  AHAMOVE"
+  customTmpFont: {fileID: 11400000, guid: 36b69790ed3b8fb448e926e3f350e86f, type: 2}
+  bannerTitle: "T\u1ED0C \u0110\u1ED8 \u0110\u01AF\u1EDCNG PH\u1ED0"
+  bannerSubtitle: "CHI\u1EBEN TH\u1EA6N GIAO H\xC0NG"
   isStandaloneLobbyScene: 1
   gameplaySceneName: SampleScene
 --- !u!114 &326863315

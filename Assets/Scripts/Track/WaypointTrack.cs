@@ -228,6 +228,70 @@ namespace RacingGame
             return ProjectPosition(pos).isOnTrack;
         }
 
+        public TrackProjection ProjectPositionNearSegment(Vector2 pos, int hintSegmentIndex, int searchWindow = 2)
+        {
+            EnsureCache();
+            if (waypoints == null || waypoints.Length < 2)
+            {
+                return ProjectPosition(pos);
+            }
+
+            int count = waypoints.Length;
+            int window = Mathf.Clamp(searchWindow, 1, count / 2);
+            if (window * 2 + 1 >= count)
+            {
+                return ProjectPosition(pos);
+            }
+
+            TrackProjection result = new TrackProjection
+            {
+                segmentIndex = 0,
+                distanceAlongTrack = 0f,
+                lateralOffset = 0f,
+                tangent = Vector2.right,
+                closestPoint = pos,
+                isOnTrack = false
+            };
+
+            float bestDistSq = float.MaxValue;
+            float halfWidth = trackWidth * 0.5f;
+
+            for (int offset = -window; offset <= window; offset++)
+            {
+                int i = ((hintSegmentIndex + offset) % count + count) % count;
+                Vector2 a = waypoints[i];
+                Vector2 b = waypoints[(i + 1) % count];
+                Vector2 ab = b - a;
+                float lenSq = ab.sqrMagnitude;
+                float t = lenSq > 0.0001f ? Mathf.Clamp01(Vector2.Dot(pos - a, ab) / lenSq) : 0f;
+                Vector2 closest = a + ab * t;
+                float distSq = (pos - closest).sqrMagnitude;
+
+                if (distSq < bestDistSq)
+                {
+                    bestDistSq = distSq;
+                    Vector2 tangent = lenSq > 0.0001f ? ab.normalized : Vector2.right;
+                    Vector2 right = new Vector2(tangent.y, -tangent.x);
+                    float segLen = Mathf.Sqrt(lenSq);
+
+                    result.segmentIndex = i;
+                    result.closestPoint = closest;
+                    result.tangent = tangent;
+                    result.distanceAlongTrack = _cumulativeDistances[i] + t * segLen;
+                    result.lateralOffset = Vector2.Dot(pos - closest, right);
+                    result.isOnTrack = distSq <= halfWidth * halfWidth;
+                }
+            }
+
+            float maxLocalDist = maxOffRoadWidth * 1.15f;
+            if (bestDistSq > maxLocalDist * maxLocalDist)
+            {
+                return ProjectPosition(pos);
+            }
+
+            return result;
+        }
+
         public TrackProjection ProjectPosition(Vector2 pos)
         {
             EnsureCache();

@@ -13,8 +13,8 @@ MonoBehaviour:
   m_Name: Skin_Ahamove
   m_EditorClassIdentifier: RacingGame::RacingGame.BikeSkinData
   skinId: 3
-  displayName: Ahamove
-  tagline: "Bi\u1EC7t \u0111\u1ED9i si\xEAu t\u1ED1c"
+  displayName: "Si\xEAu T\u1ED1c \u0110\xEAm"
+  tagline: "Bi\u1EC7t \u0111\u1ED9i giao th\u1EA7n t\u1ED1c"
   primaryColor: {r: 0.96, g: 0.5, b: 0.13, a: 1}
   secondaryColor: {r: 0.11, g: 0.21, b: 0.36, a: 1}
   helmetColor: {r: 0.11, g: 0.21, b: 0.36, a: 1}

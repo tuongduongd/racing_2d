@@ -13,10 +13,18 @@ MonoBehaviour:
   m_Name: AIProfile_Hard
   m_EditorClassIdentifier: RacingGame::RacingGame.AIProfile
   difficulty: 2
-  skillLevel: 0.96
-  topSpeedFactor: 0.99
-  minCornerSpeed: 28
-  cornerBrakeAggression: 0.75
-  throttleScale: 1
-  noiseAmplitude: 0.03
-  noiseFrequency: 0.5
+  skillLevel: 0.99
+  topSpeedFactor: 1.18
+  minCornerSpeed: 38
+  cornerBrakeAggression: 0.58
+  throttleScale: 1.18
+  noiseAmplitude: 0.015
+  noiseFrequency: 0.4
+  defensiveBlockStrength: 0.95
+  combatAggression: 0.9
+  rubberBandStrength: 0.58
+  draftBoostFactor: 0.15
+  obstacleAwareness: 1
+  vehicleSpeedScale: 1.1
+  vehicleAccelScale: 1.16
+  vehicleHandlingScale: 1.28

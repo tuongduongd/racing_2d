@@ -9,7 +9,7 @@ namespace RacingGame
     [Serializable]
     public class RacerMidRaceSnapshot
     {
-        public string racerName = "Racer";
+        public string racerName = "Tay đua";
         public bool isPlayer;
         public bool isPolice;
         public float posX;

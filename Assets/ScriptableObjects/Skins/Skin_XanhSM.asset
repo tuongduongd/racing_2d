@@ -13,8 +13,8 @@ MonoBehaviour:
   m_Name: Skin_XanhSM
   m_EditorClassIdentifier: RacingGame::RacingGame.BikeSkinData
   skinId: 0
-  displayName: Xanh SM
-  tagline: "Thu\u1EA7n \u0111i\u1EC7n Xanh Cyan"
+  displayName: "Xanh \u0110i\u1EC7n"
+  tagline: "Thu\u1EA7n \u0111i\u1EC7n xanh ng\u1ECDc"
   primaryColor: {r: 0, g: 0.72, b: 0.71, a: 1}
   secondaryColor: {r: 0.9, g: 0.99, b: 0.99, a: 1}
   helmetColor: {r: 0, g: 0.62, b: 0.64, a: 1}

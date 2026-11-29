@@ -268,7 +268,7 @@ namespace RacingGame
                 },
                 new MapZonePropConfig
                 {
-                    zoneName = "Cầu Cảng & Resort",
+                    zoneName = "Cầu Cảng & Khu Nghỉ Dưỡng",
                     propDensityMultiplier = 1.0f,
                     leftProps = new[] { RoadsidePropKind.StreetLamp, RoadsidePropKind.PalmTree, RoadsidePropKind.FencePost },
                     rightProps = new[] { RoadsidePropKind.Billboard, RoadsidePropKind.PalmTree, RoadsidePropKind.MilePost }
@@ -281,7 +281,7 @@ namespace RacingGame
         {
             MapTheme theme = CreateInstance<MapTheme>();
             theme.themeId = "neon_night";
-            theme.themeName = "Cao Tốc Đêm Neon";
+            theme.themeName = "Cao Tốc Đêm";
             theme.skyTop = new Color(0.03f, 0.04f, 0.14f);
             theme.skyMid = new Color(0.08f, 0.09f, 0.26f);
             theme.skyHorizon = new Color(0.22f, 0.14f, 0.38f);
@@ -379,7 +379,7 @@ namespace RacingGame
                 },
                 new MapZonePropConfig
                 {
-                    zoneName = "Ngã Tư Phố Đêm Neon",
+                    zoneName = "Ngã Tư Phố Đêm",
                     propDensityMultiplier = 1.15f,
                     leftProps = new[] { RoadsidePropKind.TrafficLight, RoadsidePropKind.NeonSign, RoadsidePropKind.VendingMachine, RoadsidePropKind.FireHydrant },
                     rightProps = new[] { RoadsidePropKind.NeonSign, RoadsidePropKind.BusStop, RoadsidePropKind.Billboard, RoadsidePropKind.StreetLamp }

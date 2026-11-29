@@ -13,8 +13,8 @@ MonoBehaviour:
   m_Name: Map_04_CityNightDistrict
   m_EditorClassIdentifier: RacingGame::RacingGame.TrackDefinition
   mapId: city_district
-  displayName: "Th\xE0nh Ph\u1ED1 \u0110\xEAm Neon"
-  description: "\u0110\xF4 th\u1ECB ban \u0111\xEAm 4-6 l\xE0n v\u1EDBi ng\xE3 t\u01B0 g\xF3c g\u1EAFt 90\xB0, c\u1EA7u v\u01B0\u1EE3t cao, \u0111o\u1EA1n h\u1EA7m t\u1ED1i, bi\u1EC3n neon v\xE0 xe bu\xFDt \u0111\u1ED7."
+  displayName: "Trung T\xE2m Ph\u1ED1 \u0110\xEAm"
+  description: "\u0110\xF4 th\u1ECB \u0111\xEAm 4 l\xE0n c\xF3 ng\xE3 t\u01B0 90\xB0, c\u1EA7u v\u01B0\u1EE3t, h\u1EA7m chui v\xE0 xe bu\xFDt \u0111\u1ED7."
   difficultyStars: 4
   previewBannerSprite: {fileID: 21300000, guid: fe81caf033bfadc4d94fd499790a7fd4, type: 3}
   unlockedByDefault: 1

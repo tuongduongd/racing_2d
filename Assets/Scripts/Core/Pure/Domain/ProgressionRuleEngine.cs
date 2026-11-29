@@ -170,7 +170,7 @@ namespace RacingGame
             _data.highScores.Add(new HighScoreEntry
             {
                 mapId = mapId.Trim(),
-                racerName = string.IsNullOrWhiteSpace(racerName) ? "Player" : racerName.Trim(),
+                racerName = string.IsNullOrWhiteSpace(racerName) ? "Bạn" : racerName.Trim(),
                 finishTime = finishTime,
                 totalLaps = CoreMath.Max(1, totalLaps),
                 difficulty = difficulty.ToString(),
@@ -223,10 +223,10 @@ namespace RacingGame
         {
             return type switch
             {
-                UpgradeType.Engine => "Động cơ (Engine)",
-                UpgradeType.Brakes => "Phanh (Brakes)",
-                UpgradeType.Grip => "Độ bám (Grip)",
-                UpgradeType.WeightReduction => "Nhẹ xe (Weight)",
+                UpgradeType.Engine => "Động cơ",
+                UpgradeType.Brakes => "Phanh",
+                UpgradeType.Grip => "Độ bám",
+                UpgradeType.WeightReduction => "Giảm trọng lượng",
                 _ => type.ToString()
             };
         }
@@ -235,10 +235,10 @@ namespace RacingGame
         {
             return type switch
             {
-                UpgradeType.Engine => $"+{_balanceConfig.enginePowerPerLevel:0} Power, +{_balanceConfig.maxSpeedPerLevel:0.#} MaxSpeed/cấp",
-                UpgradeType.Brakes => $"+{_balanceConfig.brakePowerPerLevel:0} Lực phanh/cấp",
-                UpgradeType.Grip => $"+{_balanceConfig.gripPerLevel:0.#} Độ bám đường/cấp",
-                UpgradeType.WeightReduction => $"-{_balanceConfig.weightReductionPerLevel:0} kg Trọng lượng/cấp",
+                UpgradeType.Engine => $"+{_balanceConfig.enginePowerPerLevel:0} công suất, +{_balanceConfig.maxSpeedPerLevel:0.#} tốc độ/cấp",
+                UpgradeType.Brakes => $"+{_balanceConfig.brakePowerPerLevel:0} lực phanh/cấp",
+                UpgradeType.Grip => $"+{_balanceConfig.gripPerLevel:0.#} độ bám đường/cấp",
+                UpgradeType.WeightReduction => $"-{_balanceConfig.weightReductionPerLevel:0} kg trọng lượng/cấp",
                 _ => string.Empty
             };
         }

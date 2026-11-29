@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: Theme_NeonNightExpress
   m_EditorClassIdentifier: RacingGame::RacingGame.MapTheme
   themeId: neon_night
-  themeName: "Cao T\u1ED1c \u0110\xEAm Neon"
+  themeName: "Cao T\u1ED1c \u0110\xEAm"
   skyTop: {r: 0.03, g: 0.04, b: 0.14, a: 1}
   skyMid: {r: 0.08, g: 0.09, b: 0.26, a: 1}
   skyHorizon: {r: 0.22, g: 0.14, b: 0.38, a: 1}

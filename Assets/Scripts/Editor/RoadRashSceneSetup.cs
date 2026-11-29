@@ -379,7 +379,7 @@ namespace RacingGame.Editor
             GameObject gmObj = new GameObject("GameManager");
             InputHandler inputHandler = gmObj.AddComponent<InputHandler>();
             PlayerDriver playerDriver = gmObj.AddComponent<PlayerDriver>();
-            playerDriver.SetDriverName("Player");
+            playerDriver.SetDriverName("Bạn");
             playerDriver.SetInputHandler(inputHandler);
 
             GameManager gm = gmObj.AddComponent<GameManager>();

@@ -5,9 +5,8 @@ using UnityEngine.UI;
 namespace RacingGame
 {
     /// <summary>
-    /// Stage 4D uGUI + TextMeshPro Pause Overlay (sortingOrder = 30) and Controls Guide Modal.
-    /// Preserves TC-44 required buttons (Resume, Restart, Lobby, Quit), adds CRT Scanline toggle
-    /// and a 100%-accurate Controls Guide synced with InputHandler / GameManager / RaceAudioController.
+    /// Menu Tạm dừng (sortingOrder = 30) và bảng Hướng dẫn điều khiển 100% thuần Việt.
+    /// Phân cấp thị giác gọn gàng, dirty-checked telemetry (zero GC trong Update).
     /// </summary>
     [DisallowMultipleComponent]
     public class PauseMenuUI : MonoBehaviour
@@ -28,13 +27,13 @@ namespace RacingGame
 
         private static readonly ControlBindingEntry[] RealControlBindings =
         {
-            new ControlBindingEntry("W / ↑", "Tăng Ga (Throttle)", "Giữ phím để tăng tốc tối đa trên đường đua"),
-            new ControlBindingEntry("S / ↓", "Phanh / Giảm Tốc (Brake)", "Giảm tốc khi vào cua gắt hoặc né chướng ngại vật"),
-            new ControlBindingEntry("A / D", "Đánh Lái Trái / Phải (Steer)", "Chuyển làn và nghiêng xe (hỗ trợ cả mũi tên ← / →)"),
-            new ControlBindingEntry("SPACE", "Đá Đối Thủ (Road Rash Kick)", "Tung cước đạp lệch hướng đối thủ khi áp sát"),
-            new ControlBindingEntry("M", "Tắt / Bật Âm Thanh (Mute)", "Chuyển đổi nhanh âm thanh động cơ & hiệu ứng"),
-            new ControlBindingEntry("R", "Đua Lại (Quick Restart)", "Khởi động lại ngay vòng đua hiện tại"),
-            new ControlBindingEntry("ESC / P", "Tạm Dừng (Pause / Resume)", "Đóng băng trận đấu hoặc tiếp tục cuộc đua")
+            new ControlBindingEntry("W / ↑", "Tăng ga", "Giữ phím để tăng tốc tối đa trên đường đua"),
+            new ControlBindingEntry("S / ↓", "Phanh / Giảm tốc", "Giảm tốc khi vào cua gắt hoặc né vật cản"),
+            new ControlBindingEntry("A / D", "Đánh lái trái / phải", "Chuyển làn và nghiêng xe (hỗ trợ ← / →)"),
+            new ControlBindingEntry("Phím Cách", "Đá đối thủ", "Tung cước đẩy đối thủ khi áp sát"),
+            new ControlBindingEntry("M", "Bật / tắt âm thanh", "Chuyển nhanh âm thanh động cơ và hiệu ứng"),
+            new ControlBindingEntry("R", "Đua lại nhanh", "Khởi động lại ngay chặng đua hiện tại"),
+            new ControlBindingEntry("Esc / P", "Tạm dừng / Tiếp tục", "Tạm dừng hoặc tiếp tục cuộc đua")
         };
 
         private GameManager _gameManager;
@@ -63,8 +62,16 @@ namespace RacingGame
         private Button _controlsGuideButton;
         private Button _closeControlsModalButton;
 
+        // Dirty-check caches for zero-GC Update loop
+        private int _lastPausedSpeed = int.MinValue;
+        private int _lastPausedLap = -1;
+        private int _lastPausedTotalLaps = -1;
+        private string _lastPausedSkin;
+        private int _lastCrtState = -1;
+
         public Canvas PauseCanvas => _canvas;
         public GameObject PauseRoot => _pauseRoot;
+        public GameObject PauseCard => _pauseCard;
         public GameObject ControlsModal => _controlsModal;
         public Button ResumeButton => _resumeButton;
         public Button RestartButton => _restartButton;
@@ -80,6 +87,7 @@ namespace RacingGame
         public void Bind(GameManager gameManager)
         {
             _gameManager = gameManager;
+            ResetDirtyCaches();
             EnsureBuilt();
             RefreshState();
         }
@@ -94,9 +102,22 @@ namespace RacingGame
             RefreshState();
         }
 
+        private void ResetDirtyCaches()
+        {
+            _lastPausedSpeed = int.MinValue;
+            _lastPausedLap = -1;
+            _lastPausedTotalLaps = -1;
+            _lastPausedSkin = null;
+            _lastCrtState = -1;
+        }
+
         public void OpenControlsModal()
         {
             EnsureBuilt();
+            if (_pauseCard != null)
+            {
+                _pauseCard.SetActive(false);
+            }
             if (_controlsModal != null)
             {
                 _controlsModal.SetActive(true);
@@ -108,6 +129,10 @@ namespace RacingGame
             if (_controlsModal != null)
             {
                 _controlsModal.SetActive(false);
+            }
+            if (_pauseCard != null)
+            {
+                _pauseCard.SetActive(true);
             }
         }
 
@@ -127,7 +152,7 @@ namespace RacingGame
                 PlayerPrefs.Save();
             }
 
-            RefreshCrtButtonVisual(enabledState);
+            RefreshCrtButtonVisual(enabledState, force: true);
             return enabledState;
         }
 
@@ -147,6 +172,7 @@ namespace RacingGame
                 }
                 else
                 {
+                    ResetDirtyCaches();
                     ResetSaveRaceButtonVisual();
                 }
             }
@@ -154,14 +180,14 @@ namespace RacingGame
             if (!shouldShow) return;
 
             RefreshPauseTelemetry();
-            RefreshCrtButtonVisual(ReadCurrentCrtState());
+            RefreshCrtButtonVisual(ReadCurrentCrtState(), force: false);
         }
 
         private void RefreshPauseTelemetry()
         {
             if (_gameManager == null) return;
 
-            string skinName = "Xanh SM";
+            string skinName = "Xanh Điện";
             if (_gameManager.SkinManager != null && _gameManager.SkinManager.SelectedSkin != null)
             {
                 skinName = _gameManager.SkinManager.SelectedSkin.DisplayName;
@@ -184,15 +210,38 @@ namespace RacingGame
                 speedKmh = Mathf.RoundToInt(Mathf.Abs(_gameManager.PlayerCar.Physics.SpeedKmh));
             }
 
-            if (_statusSubtitleText != null)
+            bool skinOrLapChanged = currentLap != _lastPausedLap ||
+                                    totalLaps != _lastPausedTotalLaps ||
+                                    !string.Equals(skinName, _lastPausedSkin, System.StringComparison.Ordinal);
+
+            if (skinOrLapChanged)
             {
-                _statusSubtitleText.text =
-                    $"XE: {skinName.ToUpperInvariant()}   •   VÒNG ĐUA: {currentLap}/{totalLaps}   •   NHẤN [ESC / P] ĐỂ TIẾP TỤC";
+                _lastPausedLap = currentLap;
+                _lastPausedTotalLaps = totalLaps;
+                _lastPausedSkin = skinName;
+
+                if (_statusSubtitleText != null)
+                {
+                    _statusSubtitleText.text = $"{skinName}  •  Vòng {currentLap}/{totalLaps}";
+                }
+                if (_telemetryBikeText != null)
+                {
+                    _telemetryBikeText.text = skinName;
+                }
+                if (_telemetryLapText != null)
+                {
+                    _telemetryLapText.text = $"Vòng {currentLap}/{totalLaps}";
+                }
             }
 
-            if (_telemetrySpeedText != null) _telemetrySpeedText.text = $"{speedKmh:000} KM/H";
-            if (_telemetryBikeText != null) _telemetryBikeText.text = skinName.ToUpperInvariant();
-            if (_telemetryLapText != null) _telemetryLapText.text = $"LAP {currentLap}/{totalLaps}";
+            if (speedKmh != _lastPausedSpeed)
+            {
+                _lastPausedSpeed = speedKmh;
+                if (_telemetrySpeedText != null)
+                {
+                    _telemetrySpeedText.text = $"{speedKmh} km/h";
+                }
+            }
         }
 
         private CrtScanlineController ResolveCrtController()
@@ -211,12 +260,16 @@ namespace RacingGame
             return PlayerPrefs.GetInt(CrtScanlineController.PlayerPrefsKey, 0) != 0;
         }
 
-        private void RefreshCrtButtonVisual(bool crtEnabled)
+        private void RefreshCrtButtonVisual(bool crtEnabled, bool force = false)
         {
+            int stateCode = crtEnabled ? 1 : 0;
+            if (!force && stateCode == _lastCrtState) return;
+            _lastCrtState = stateCode;
+
             if (_crtToggleLabel != null)
             {
-                _crtToggleLabel.text = crtEnabled ? "CRT SCANLINE: BẬT" : "CRT SCANLINE: TẮT";
-                _crtToggleLabel.color = crtEnabled ? LobbyUiBuilder.ElectricCyan : LobbyUiBuilder.TextMuted;
+                _crtToggleLabel.text = crtEnabled ? "Màn hình cổ: Bật" : "Màn hình cổ: Tắt";
+                _crtToggleLabel.color = crtEnabled ? LobbyUiBuilder.ElectricCyan : LobbyUiBuilder.TextPrimary;
             }
             if (_crtToggleBtnImg != null)
             {
@@ -241,6 +294,7 @@ namespace RacingGame
             CanvasScaler scaler = canvasObj.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1280f, 720f);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
             scaler.matchWidthOrHeight = 0.5f;
 
             canvasObj.AddComponent<GraphicRaycaster>();
@@ -250,80 +304,63 @@ namespace RacingGame
             RectTransform scrimRt = scrimObj.AddComponent<RectTransform>();
             LobbyUiBuilder.StretchFill(scrimRt);
             Image scrimImg = scrimObj.AddComponent<Image>();
-            scrimImg.color = new Color(0.02f, 0.03f, 0.06f, 0.86f);
+            scrimImg.color = new Color(0.024f, 0.035f, 0.059f, 0.84f);
             _pauseRoot = scrimObj;
 
             BuildPauseCard();
             BuildControlsModal();
 
-            RefreshCrtButtonVisual(ReadCurrentCrtState());
+            RefreshCrtButtonVisual(ReadCurrentCrtState(), force: true);
             _pauseRoot.SetActive(false);
         }
 
         private void BuildPauseCard()
         {
             Image cardBg = LobbyUiBuilder.CreateCyberPanel(
-                _pauseRoot.transform, "PauseCard", LobbyUiBuilder.SurfaceLowest, LobbyUiBuilder.SafetyAmber);
+                _pauseRoot.transform, "PauseCard", LobbyUiBuilder.SurfaceModal, LobbyUiBuilder.ElectricCyan, raycastTarget: true);
             _pauseCard = cardBg.gameObject;
 
             RectTransform cardRt = cardBg.rectTransform;
             cardRt.anchorMin = new Vector2(0.5f, 0.5f);
             cardRt.anchorMax = new Vector2(0.5f, 0.5f);
             cardRt.pivot = new Vector2(0.5f, 0.5f);
-            cardRt.sizeDelta = new Vector2(640f, 560f);
-
-            // Header strip & status tags
-            TMP_Text badge = LobbyUiBuilder.CreateTmpText(
-                _pauseCard.transform, "PauseBadge", "● HỆ THỐNG ĐÓNG BĂNG // DISPATCH HOLD",
-                10f, LobbyUiBuilder.SafetyAmber, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
-            LobbyUiBuilder.PlaceTopLeft(badge.rectTransform, 28f, -12f, 380f, 20f);
-
-            TMP_Text timeTag = LobbyUiBuilder.CreateTmpText(
-                _pauseCard.transform, "TimeScaleBadge", "TIMESCALE: 0.00x",
-                10f, LobbyUiBuilder.ElectricCyan, TextAlignmentOptions.MidlineRight, FontStyles.Bold);
-            LobbyUiBuilder.PlaceTopRight(timeTag.rectTransform, -28f, -12f, 180f, 20f);
+            cardRt.sizeDelta = new Vector2(600f, 548f);
 
             TMP_Text title = LobbyUiBuilder.CreateTmpText(
-                _pauseCard.transform, "PauseTitle", "TẠM DỪNG TRẬN ĐUA // GAME PAUSED",
-                25f, LobbyUiBuilder.ElectricCyan, TextAlignmentOptions.Center, FontStyles.Bold);
-            title.enableAutoSizing = true;
-            title.fontSizeMin = 18f;
-            title.fontSizeMax = 26f;
-            LobbyUiBuilder.PlaceTop(title.rectTransform, -34f, 584f, 34f);
+                _pauseCard.transform, "PauseTitle", "TẠM DỪNG",
+                LobbyUiBuilder.FontModalTitle, LobbyUiBuilder.TextPrimary,
+                TextAlignmentOptions.Center, FontStyles.Bold);
+            LobbyUiBuilder.PlaceTop(title.rectTransform, -24f, 540f, 36f);
 
             _statusSubtitleText = LobbyUiBuilder.CreateTmpText(
                 _pauseCard.transform, "StatusSubtitle",
-                "XE: XANH SM   •   VÒNG ĐUA: 1/3   •   NHẤN [ESC / P] ĐỂ TIẾP TỤC",
-                11.5f, LobbyUiBuilder.TextMuted, TextAlignmentOptions.Center, FontStyles.Bold);
-            _statusSubtitleText.enableAutoSizing = true;
-            _statusSubtitleText.fontSizeMin = 9f;
-            _statusSubtitleText.fontSizeMax = 12f;
-            LobbyUiBuilder.PlaceTop(_statusSubtitleText.rectTransform, -70f, 584f, 20f);
-
-            CreateHorizontalDivider(_pauseCard.transform, "DividerTop", 28f, -96f, 584f);
+                "Xanh Điện  •  Vòng 1/3",
+                LobbyUiBuilder.FontCaption, LobbyUiBuilder.TextMuted,
+                TextAlignmentOptions.Center, FontStyles.Normal);
+            LobbyUiBuilder.PlaceTop(_statusSubtitleText.rectTransform, -64f, 540f, 24f);
 
             // 3-Column Live Telemetry Strip
             GameObject teleRow = new GameObject("TelemetryStrip");
             teleRow.transform.SetParent(_pauseCard.transform, false);
             RectTransform teleRt = teleRow.AddComponent<RectTransform>();
-            LobbyUiBuilder.PlaceTopLeft(teleRt, 28f, -104f, 584f, 56f);
+            LobbyUiBuilder.PlaceTopLeft(teleRt, 28f, -100f, 544f, 64f);
 
             HorizontalLayoutGroup teleHlg = teleRow.AddComponent<HorizontalLayoutGroup>();
-            teleHlg.spacing = 10f;
+            teleHlg.spacing = 12f;
             teleHlg.childControlWidth = true;
             teleHlg.childControlHeight = true;
             teleHlg.childForceExpandWidth = true;
             teleHlg.childForceExpandHeight = true;
 
-            _telemetrySpeedText = CreateTelemetryCell(teleRow.transform, "TelemetrySpeed", "VẬN TỐC", "000 KM/H", LobbyUiBuilder.ElectricCyan);
-            _telemetryBikeText = CreateTelemetryCell(teleRow.transform, "TelemetryBike", "CHIẾN MÃ", "XANH SM", LobbyUiBuilder.SafetyAmber);
-            _telemetryLapText = CreateTelemetryCell(teleRow.transform, "TelemetryLap", "TIẾN ĐỘ", "LAP 1/3", LobbyUiBuilder.SuccessGreen);
+            _telemetrySpeedText = CreateTelemetryCell(teleRow.transform, "TelemetrySpeed", "Vận tốc", "0 km/h", LobbyUiBuilder.TextPrimary);
+            _telemetryBikeText = CreateTelemetryCell(teleRow.transform, "TelemetryBike", "Xe đang đi", "Xanh Điện", LobbyUiBuilder.SafetyAmber);
+            _telemetryLapText = CreateTelemetryCell(teleRow.transform, "TelemetryLap", "Tiến độ", "Vòng 1/3", LobbyUiBuilder.ElectricCyan);
 
-            // Utility Row (CRT Toggle + Controls Guide Modal Button)
+            // Utility Row (Classic screen filter, Save mid-race, Controls guide)
             GameObject utilRow = new GameObject("UtilityButtonsRow");
             utilRow.transform.SetParent(_pauseCard.transform, false);
             RectTransform utilRt = utilRow.AddComponent<RectTransform>();
-            LobbyUiBuilder.PlaceTopLeft(utilRt, 28f, -170f, 584f, 40f);
+            LobbyUiBuilder.PlaceTopLeft(utilRt, 28f, -180f, 544f, 44f);
 
             HorizontalLayoutGroup utilHlg = utilRow.AddComponent<HorizontalLayoutGroup>();
             utilHlg.spacing = 12f;
@@ -333,32 +370,29 @@ namespace RacingGame
             utilHlg.childForceExpandHeight = true;
 
             _crtToggleButton = LobbyUiBuilder.CreateCyberButton(
-                utilRow.transform, "CrtToggleBtn", "CRT SCANLINE: TẮT",
-                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextMuted, 11.5f);
-            EnableButtonLabelAutoSize(_crtToggleButton, 8.5f, 12f);
+                utilRow.transform, "CrtToggleBtn", "Màn hình cổ: Tắt",
+                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, LobbyUiBuilder.FontCaption);
             _crtToggleBtnImg = _crtToggleButton.GetComponent<Image>();
             _crtToggleLabel = LobbyUiBuilder.GetPrimaryLabel(_crtToggleButton);
             _crtToggleButton.onClick.AddListener(() => ToggleCrtFromPause());
 
             _saveRaceButton = LobbyUiBuilder.CreateCyberButton(
-                utilRow.transform, "SaveRaceBtn", "LƯU VÁN ĐUA",
-                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.SafetyAmber, 11.5f);
-            EnableButtonLabelAutoSize(_saveRaceButton, 8.5f, 12f);
+                utilRow.transform, "SaveRaceBtn", "Lưu ván đua",
+                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.SafetyAmber, LobbyUiBuilder.FontCaption);
             _saveRaceBtnImg = _saveRaceButton.GetComponent<Image>();
             _saveRaceLabel = LobbyUiBuilder.GetPrimaryLabel(_saveRaceButton);
             _saveRaceButton.onClick.AddListener(OnSaveMidRaceClicked);
 
             _controlsGuideButton = LobbyUiBuilder.CreateCyberButton(
-                utilRow.transform, "ControlsGuideBtn", "⌨  HƯỚNG DẪN PHÍM",
-                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.ElectricCyan, 11.5f);
-            EnableButtonLabelAutoSize(_controlsGuideButton, 8.5f, 12f);
+                utilRow.transform, "ControlsGuideBtn", "Hướng dẫn phím",
+                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, LobbyUiBuilder.FontCaption);
             _controlsGuideButton.onClick.AddListener(OpenControlsModal);
 
-            // Core 4 Action Buttons Stack (TC-44 required)
+            // Core 4 Action Buttons Stack (clear hierarchy: Resume is primary CTA)
             GameObject btnStack = new GameObject("ActionButtonsStack");
             btnStack.transform.SetParent(_pauseCard.transform, false);
             RectTransform stackRt = btnStack.AddComponent<RectTransform>();
-            LobbyUiBuilder.PlaceTopLeft(stackRt, 28f, -222f, 584f, 268f);
+            LobbyUiBuilder.PlaceTopLeft(stackRt, 28f, -242f, 544f, 240f);
 
             VerticalLayoutGroup stackVlg = btnStack.AddComponent<VerticalLayoutGroup>();
             stackVlg.spacing = 12f;
@@ -368,9 +402,8 @@ namespace RacingGame
             stackVlg.childForceExpandHeight = true;
 
             _resumeButton = LobbyUiBuilder.CreateCyberButton(
-                btnStack.transform, "ResumeBtn", "▶   TIẾP TỤC ĐUA (RESUME) [ESC / P]",
-                LobbyUiBuilder.ElectricCyan, LobbyUiBuilder.OnCyan, 15f);
-            EnableButtonLabelAutoSize(_resumeButton, 12f, 16f);
+                btnStack.transform, "ResumeBtn", "► Tiếp tục",
+                LobbyUiBuilder.ElectricCyan, LobbyUiBuilder.OnCyan, LobbyUiBuilder.FontHeading);
             _resumeButton.onClick.AddListener(() =>
             {
                 CloseControlsModal();
@@ -378,9 +411,8 @@ namespace RacingGame
             });
 
             _restartButton = LobbyUiBuilder.CreateCyberButton(
-                btnStack.transform, "RestartBtn", "↻   CHƠI LẠI VÒNG NÀY (RESTART) [R]",
-                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.SafetyAmber, 14f);
-            EnableButtonLabelAutoSize(_restartButton, 11.5f, 15f);
+                btnStack.transform, "RestartBtn", "↻ Đua lại",
+                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, LobbyUiBuilder.FontBody);
             _restartButton.onClick.AddListener(() =>
             {
                 CloseControlsModal();
@@ -392,9 +424,8 @@ namespace RacingGame
             });
 
             _lobbyButton = LobbyUiBuilder.CreateCyberButton(
-                btnStack.transform, "LobbyBtn", "⌂   VỀ SẢNH CHỜ ĐỔI SKIN (LOBBY)",
-                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, 14f);
-            EnableButtonLabelAutoSize(_lobbyButton, 11.5f, 15f);
+                btnStack.transform, "LobbyBtn", "Về sảnh chính",
+                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, LobbyUiBuilder.FontBody);
             _lobbyButton.onClick.AddListener(() =>
             {
                 CloseControlsModal();
@@ -406,9 +437,8 @@ namespace RacingGame
             });
 
             _quitButton = LobbyUiBuilder.CreateCyberButton(
-                btnStack.transform, "QuitGameBtn", "X   THOÁT GAME (QUIT GAME)",
-                new Color(0.54f, 0.14f, 0.16f, 1f), Color.white, 14f);
-            EnableButtonLabelAutoSize(_quitButton, 11.5f, 15f);
+                btnStack.transform, "QuitGameBtn", "Thoát trò chơi",
+                new Color(0.42f, 0.14f, 0.15f, 1f), LobbyUiBuilder.TextPrimary, LobbyUiBuilder.FontBody);
             _quitButton.onClick.AddListener(() =>
             {
                 if (_gameManager != null)
@@ -421,62 +451,46 @@ namespace RacingGame
                 }
             });
 
-            // Bottom quick cheat-sheet reminder
-            Image footerBar = LobbyUiBuilder.CreateCyberPanel(
-                _pauseCard.transform, "CheatSheetFooter", LobbyUiBuilder.SurfaceContainer);
-            footerBar.raycastTarget = false;
-            LobbyUiBuilder.PlaceTopLeft(footerBar.rectTransform, 28f, -504f, 584f, 40f);
-
+            // Concise bottom hint
             TMP_Text cheatTxt = LobbyUiBuilder.CreateTmpText(
-                footerBar.transform, "CheatSheetText",
-                "PHÍM TẮT:  [W / ↑] GA   •   [S / ↓] PHANH   •   [A / D] LÁI   •   [SPACE] ĐÁ   •   [M] ÂM   •   [R] ĐUA LẠI   •   [ESC / P] PAUSE",
-                10f, LobbyUiBuilder.TextMuted, TextAlignmentOptions.Center, FontStyles.Bold);
-            cheatTxt.enableAutoSizing = true;
-            cheatTxt.fontSizeMin = 8f;
-            cheatTxt.fontSizeMax = 10.5f;
-            LobbyUiBuilder.StretchFill(cheatTxt.rectTransform, 10f, 4f);
+                _pauseCard.transform, "CheatSheetText",
+                "Nhấn Esc hoặc P để quay lại đường đua",
+                LobbyUiBuilder.FontCaption, LobbyUiBuilder.TextMuted,
+                TextAlignmentOptions.Center, FontStyles.Normal);
+            LobbyUiBuilder.PlaceTopLeft(cheatTxt.rectTransform, 28f, -502f, 544f, 26f);
         }
 
         private void BuildControlsModal()
         {
             Image modalBg = LobbyUiBuilder.CreateCyberPanel(
-                _pauseRoot.transform, "ControlsModal", LobbyUiBuilder.SurfaceLowest, LobbyUiBuilder.ElectricCyan);
+                _pauseRoot.transform, "ControlsModal", LobbyUiBuilder.SurfaceModal, LobbyUiBuilder.ElectricCyan, raycastTarget: true);
             _controlsModal = modalBg.gameObject;
 
             RectTransform rt = modalBg.rectTransform;
             rt.anchorMin = new Vector2(0.5f, 0.5f);
             rt.anchorMax = new Vector2(0.5f, 0.5f);
             rt.pivot = new Vector2(0.5f, 0.5f);
-            rt.sizeDelta = new Vector2(640f, 540f);
-
-            TMP_Text badge = LobbyUiBuilder.CreateTmpText(
-                _controlsModal.transform, "ControlsBadge", "● MODAL #01 // THIẾT LẬP PHÍM TÁC CHIẾN",
-                10f, LobbyUiBuilder.SafetyAmber, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
-            LobbyUiBuilder.PlaceTopLeft(badge.rectTransform, 24f, -14f, 420f, 18f);
-
-            Button closeXBtn = LobbyUiBuilder.CreateCyberButton(
-                _controlsModal.transform, "CloseControlsXBtn", "X",
-                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, 14f);
-            LobbyUiBuilder.PlaceTopRight(closeXBtn.GetComponent<RectTransform>(), -20f, -14f, 38f, 34f);
-            closeXBtn.onClick.AddListener(CloseControlsModal);
+            rt.sizeDelta = new Vector2(660f, 560f);
 
             TMP_Text title = LobbyUiBuilder.CreateTmpText(
-                _controlsModal.transform, "ControlsTitle", "BẢNG HƯỚNG DẪN ĐIỀU KHIỂN",
-                24f, LobbyUiBuilder.ElectricCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
-            title.enableAutoSizing = true;
-            title.fontSizeMin = 17f;
-            title.fontSizeMax = 24f;
-            LobbyUiBuilder.PlaceTopLeft(title.rectTransform, 24f, -36f, 540f, 32f);
+                _controlsModal.transform, "ControlsTitle", "Hướng dẫn điều khiển",
+                LobbyUiBuilder.FontModalTitle, LobbyUiBuilder.TextPrimary,
+                TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            LobbyUiBuilder.PlaceTopLeft(title.rectTransform, 28f, -20f, 520f, 38f);
 
-            CreateHorizontalDivider(_controlsModal.transform, "ControlsDivider", 24f, -74f, 592f);
+            Button closeXBtn = LobbyUiBuilder.CreateCyberButton(
+                _controlsModal.transform, "CloseControlsXBtn", "×",
+                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, LobbyUiBuilder.FontHeading);
+            LobbyUiBuilder.PlaceTopRight(closeXBtn.GetComponent<RectTransform>(), -24f, -18f, 44f, 44f);
+            closeXBtn.onClick.AddListener(CloseControlsModal);
 
             GameObject listObj = new GameObject("KeybindingsList");
             listObj.transform.SetParent(_controlsModal.transform, false);
             RectTransform listRt = listObj.AddComponent<RectTransform>();
-            LobbyUiBuilder.PlaceTopLeft(listRt, 24f, -86f, 592f, 378f);
+            LobbyUiBuilder.PlaceTopLeft(listRt, 28f, -74f, 604f, 404f);
 
             VerticalLayoutGroup vlg = listObj.AddComponent<VerticalLayoutGroup>();
-            vlg.spacing = 6f;
+            vlg.spacing = 8f;
             vlg.padding = new RectOffset(0, 0, 2, 2);
             vlg.childControlWidth = true;
             vlg.childControlHeight = true;
@@ -489,15 +503,14 @@ namespace RacingGame
             }
 
             _closeControlsModalButton = LobbyUiBuilder.CreateCyberButton(
-                _controlsModal.transform, "ConfirmControlsBtn", "✓   ĐÃ HIỂU — QUAY LẠI TẠM DỪNG",
-                LobbyUiBuilder.ElectricCyan, LobbyUiBuilder.OnCyan, 14f);
-            EnableButtonLabelAutoSize(_closeControlsModalButton, 11f, 15f);
+                _controlsModal.transform, "ConfirmControlsBtn", "✓ Đã hiểu",
+                LobbyUiBuilder.ElectricCyan, LobbyUiBuilder.OnCyan, LobbyUiBuilder.FontBody);
             RectTransform closeBtnRt = _closeControlsModalButton.GetComponent<RectTransform>();
             closeBtnRt.anchorMin = new Vector2(0.5f, 0f);
             closeBtnRt.anchorMax = new Vector2(0.5f, 0f);
             closeBtnRt.pivot = new Vector2(0.5f, 0f);
-            closeBtnRt.anchoredPosition = new Vector2(0f, 18f);
-            closeBtnRt.sizeDelta = new Vector2(592f, 44f);
+            closeBtnRt.anchoredPosition = new Vector2(0f, 20f);
+            closeBtnRt.sizeDelta = new Vector2(604f, 46f);
             _closeControlsModalButton.onClick.AddListener(CloseControlsModal);
 
             _controlsModal.SetActive(false);
@@ -506,13 +519,10 @@ namespace RacingGame
         private static void BuildControlBindingRow(Transform parent, int index, ControlBindingEntry entry)
         {
             Image rowBg = LobbyUiBuilder.CreateCyberPanel(
-                parent, $"BindingRow_{index}", LobbyUiBuilder.SurfaceContainer);
-            rowBg.raycastTarget = false;
+                parent, $"BindingRow_{index}", LobbyUiBuilder.SurfaceLow);
 
-            // Left Keycap Pill
             Image keyBg = LobbyUiBuilder.CreateCyberPanel(
-                rowBg.transform, "Keycap", LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.ElectricCyan);
-            keyBg.raycastTarget = false;
+                rowBg.transform, "Keycap", LobbyUiBuilder.SurfaceHigh);
             RectTransform keyRt = keyBg.rectTransform;
             keyRt.anchorMin = new Vector2(0.015f, 0.14f);
             keyRt.anchorMax = new Vector2(0.24f, 0.86f);
@@ -521,34 +531,27 @@ namespace RacingGame
 
             TMP_Text keyTxt = LobbyUiBuilder.CreateTmpText(
                 keyBg.transform, "KeyLabel", entry.KeyLabel,
-                13f, LobbyUiBuilder.SafetyAmber, TextAlignmentOptions.Center, FontStyles.Bold);
-            keyTxt.enableAutoSizing = true;
-            keyTxt.fontSizeMin = 9.5f;
-            keyTxt.fontSizeMax = 13.5f;
+                LobbyUiBuilder.FontCaption, LobbyUiBuilder.SafetyAmber,
+                TextAlignmentOptions.Center, FontStyles.Bold);
             LobbyUiBuilder.StretchFill(keyTxt.rectTransform, 6f, 2f);
 
-            // Right Action Title + Description
             TMP_Text actionTxt = LobbyUiBuilder.CreateTmpText(
                 rowBg.transform, "ActionTitle", entry.ActionTitle,
-                13f, LobbyUiBuilder.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
-            actionTxt.enableAutoSizing = true;
-            actionTxt.fontSizeMin = 10f;
-            actionTxt.fontSizeMax = 13.5f;
+                LobbyUiBuilder.FontBody, LobbyUiBuilder.TextPrimary,
+                TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
             RectTransform actRt = actionTxt.rectTransform;
-            actRt.anchorMin = new Vector2(0.265f, 0.50f);
-            actRt.anchorMax = new Vector2(0.985f, 0.94f);
+            actRt.anchorMin = new Vector2(0.27f, 0.48f);
+            actRt.anchorMax = new Vector2(0.98f, 0.96f);
             actRt.offsetMin = Vector2.zero;
             actRt.offsetMax = Vector2.zero;
 
             TMP_Text descTxt = LobbyUiBuilder.CreateTmpText(
                 rowBg.transform, "ActionDesc", entry.Description,
-                10.5f, LobbyUiBuilder.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Normal);
-            descTxt.enableAutoSizing = true;
-            descTxt.fontSizeMin = 8.5f;
-            descTxt.fontSizeMax = 11f;
+                LobbyUiBuilder.FontCaption, LobbyUiBuilder.TextMuted,
+                TextAlignmentOptions.MidlineLeft, FontStyles.Normal);
             RectTransform descRt = descTxt.rectTransform;
-            descRt.anchorMin = new Vector2(0.265f, 0.06f);
-            descRt.anchorMax = new Vector2(0.985f, 0.50f);
+            descRt.anchorMin = new Vector2(0.27f, 0.04f);
+            descRt.anchorMax = new Vector2(0.98f, 0.50f);
             descRt.offsetMin = Vector2.zero;
             descRt.offsetMax = Vector2.zero;
         }
@@ -557,50 +560,27 @@ namespace RacingGame
             Transform parent, string name, string caption, string initialValue, Color valueColor)
         {
             Image box = LobbyUiBuilder.CreateCyberPanel(parent, name, LobbyUiBuilder.SurfaceContainer);
-            box.raycastTarget = false;
 
             TMP_Text capTxt = LobbyUiBuilder.CreateTmpText(
                 box.transform, "Caption", caption,
-                9.5f, LobbyUiBuilder.TextMuted, TextAlignmentOptions.Center, FontStyles.Bold);
+                LobbyUiBuilder.FontCaption, LobbyUiBuilder.TextMuted,
+                TextAlignmentOptions.Center, FontStyles.Normal);
             RectTransform crt = capTxt.rectTransform;
-            crt.anchorMin = new Vector2(0f, 0.58f);
-            crt.anchorMax = new Vector2(1f, 0.92f);
+            crt.anchorMin = new Vector2(0f, 0.54f);
+            crt.anchorMax = new Vector2(1f, 0.94f);
             crt.offsetMin = new Vector2(8f, 0f);
             crt.offsetMax = new Vector2(-8f, 0f);
 
             TMP_Text valTxt = LobbyUiBuilder.CreateTmpText(
                 box.transform, "Value", initialValue,
-                15f, valueColor, TextAlignmentOptions.Center, FontStyles.Bold);
-            valTxt.enableAutoSizing = true;
-            valTxt.fontSizeMin = 11f;
-            valTxt.fontSizeMax = 16f;
+                LobbyUiBuilder.FontBody, valueColor,
+                TextAlignmentOptions.Center, FontStyles.Bold);
             RectTransform vrt = valTxt.rectTransform;
-            vrt.anchorMin = new Vector2(0f, 0.08f);
-            vrt.anchorMax = new Vector2(1f, 0.56f);
+            vrt.anchorMin = new Vector2(0f, 0.06f);
+            vrt.anchorMax = new Vector2(1f, 0.54f);
             vrt.offsetMin = new Vector2(8f, 0f);
             vrt.offsetMax = new Vector2(-8f, 0f);
             return valTxt;
-        }
-
-        private static void CreateHorizontalDivider(Transform parent, string name, float x, float yOffset, float width)
-        {
-            GameObject div = new GameObject(name);
-            div.transform.SetParent(parent, false);
-            Image img = div.AddComponent<Image>();
-            img.raycastTarget = false;
-            img.color = LobbyUiBuilder.OutlineVariant;
-            LobbyUiBuilder.PlaceTopLeft(img.rectTransform, x, yOffset, width, 2f);
-        }
-
-        private static void EnableButtonLabelAutoSize(Button btn, float minSize, float maxSize)
-        {
-            TMP_Text lbl = LobbyUiBuilder.GetPrimaryLabel(btn);
-            if (lbl != null)
-            {
-                lbl.enableAutoSizing = true;
-                lbl.fontSizeMin = minSize;
-                lbl.fontSizeMax = maxSize;
-            }
         }
 
         private void OnSaveMidRaceClicked()
@@ -609,12 +589,14 @@ namespace RacingGame
             bool saved = _gameManager.SaveMidRaceState();
             if (_saveRaceLabel != null)
             {
-                _saveRaceLabel.text = saved ? "✓ ĐÃ LƯU VÁN" : "KHÔNG LƯU ĐƯỢC";
+                _saveRaceLabel.text = saved ? "✓ Đã lưu" : "Lưu thất bại";
                 _saveRaceLabel.color = saved ? LobbyUiBuilder.SuccessGreen : LobbyUiBuilder.DangerRed;
             }
             if (_saveRaceBtnImg != null)
             {
-                _saveRaceBtnImg.color = saved ? new Color(0.08f, 0.28f, 0.18f, 1f) : new Color(0.36f, 0.14f, 0.14f, 1f);
+                _saveRaceBtnImg.color = saved
+                    ? new Color(0.08f, 0.24f, 0.17f, 1f)
+                    : new Color(0.34f, 0.13f, 0.14f, 1f);
             }
         }
 
@@ -622,7 +604,7 @@ namespace RacingGame
         {
             if (_saveRaceLabel != null)
             {
-                _saveRaceLabel.text = "LƯU VÁN ĐUA";
+                _saveRaceLabel.text = "Lưu ván đua";
                 _saveRaceLabel.color = LobbyUiBuilder.SafetyAmber;
             }
             if (_saveRaceBtnImg != null)

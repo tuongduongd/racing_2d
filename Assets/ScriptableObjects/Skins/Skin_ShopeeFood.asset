@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: Skin_ShopeeFood
   m_EditorClassIdentifier: RacingGame::RacingGame.BikeSkinData
   skinId: 1
-  displayName: Shopee Food
+  displayName: Giao Nhanh Cam
   tagline: "Chi\u1EBFn th\u1EA7n \u0111\u01A1n cam"
   primaryColor: {r: 0.93, g: 0.3, b: 0.18, a: 1}
   secondaryColor: {r: 1, g: 0.93, b: 0.88, a: 1}

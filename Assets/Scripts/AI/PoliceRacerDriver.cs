@@ -4,21 +4,24 @@ namespace RacingGame
 {
     /// <summary>
     /// AI điều khiển xe Cảnh Sát (kế thừa từ Driver).
-    /// Bám đuổi mục tiêu (xe người chơi), tự động tăng tốc bắt kịp khi bị bỏ xa,
-    /// ép làn ngang khi áp sát và tung đòn cản người chơi.
+    /// Dùng dẫn đường mượt theo hành lang Bezier (SampleCorridorSmoothPath),
+    /// bám đuổi mượt không giật ga-phanh, ép làn có hysteresis chống lắc ngang,
+    /// và không tự teleport khi đang ghìm người chơi chạy chậm.
     /// </summary>
     public class PoliceRacerDriver : Driver
     {
+        private static readonly float[] PoliceProbeOffsets = { 10f, 22f, 38f, 58f };
+
         [Header("Pursuit Navigation")]
         [SerializeField] private int targetWaypoint = 1;
         [SerializeField] private float waypointReachRadius = 14f;
-        [SerializeField] private float maxSteerAngleDeg = 40f;
+        [SerializeField] private float maxSteerAngleDeg = 42f;
 
         [Header("Police Intercept Tuning")]
         [SerializeField] private float interceptRangeMeters = 28f;
         [SerializeField] private float strikeRangeLongitudinal = 3.2f;
         [SerializeField] private float strikeRangeLateral = 3.4f;
-        [SerializeField] private float minCornerSpeed = 26f;
+        [SerializeField] private float minCornerSpeed = 24f;
         [SerializeField] private float stuckSpeedThreshold = 2.5f;
         [SerializeField] private float stuckTimeout = 2.0f;
 
@@ -26,6 +29,8 @@ namespace RacingGame
         private float _stuckTimer;
         private bool _chaseActive = true;
         private float _preferredFlankSide;
+        private float _lockedFlankSide = 1f;
+        private float _smoothedTargetLateral;
 
         public override bool UsesAiOffRoadRecovery => true;
         public Car TargetPlayer => _targetPlayer;
@@ -53,6 +58,10 @@ namespace RacingGame
         {
             interceptRangeMeters = Mathf.Max(10f, newInterceptRangeMeters);
             _preferredFlankSide = preferredFlankSide;
+            if (Mathf.Abs(preferredFlankSide) > 0.1f)
+            {
+                _lockedFlankSide = Mathf.Sign(preferredFlankSide);
+            }
         }
 
         public void SetTargetPlayer(Car targetPlayer)
@@ -64,6 +73,8 @@ namespace RacingGame
         {
             targetWaypoint = 1;
             _stuckTimer = 0f;
+            _smoothedTargetLateral = 0f;
+            _lockedFlankSide = Mathf.Abs(_preferredFlankSide) > 0.1f ? Mathf.Sign(_preferredFlankSide) : 1f;
         }
 
         public override VehicleInput DecideInput(Car car, WaypointTrack track)
@@ -75,9 +86,21 @@ namespace RacingGame
 
             float dt = Time.fixedDeltaTime > 0f ? Time.fixedDeltaTime : 0.02f;
             int wpCount = track.WaypointCount;
+            float totalLen = Mathf.Max(1f, track.TotalLength);
 
-            // 1. Stuck recovery
-            if (car.Physics.Speed < stuckSpeedThreshold)
+            float dzToPlayer = 0f;
+            float absDz = 999f;
+            float absLatDelta = 999f;
+            if (_targetPlayer != null && track.TotalLength > 1f)
+            {
+                dzToPlayer = SignedTrackDelta(car.TrackDistance, _targetPlayer.TrackDistance, totalLen);
+                absDz = Mathf.Abs(dzToPlayer);
+                absLatDelta = Mathf.Abs(_targetPlayer.LateralOffset - car.LateralOffset);
+            }
+
+            // 1. Stuck recovery (NEVER teleport while actively pinning/pacing a slow player nearby)
+            bool pinningPlayerNearby = _targetPlayer != null && absDz <= 10f && absLatDelta <= 8f;
+            if (car.Physics.Speed < stuckSpeedThreshold && !pinningPlayerNearby)
             {
                 _stuckTimer += dt;
                 if (_stuckTimer >= stuckTimeout)
@@ -97,93 +120,127 @@ namespace RacingGame
                 _stuckTimer = 0f;
             }
 
-            // 2. Sync waypoint progression along track
+            // 2. Sync waypoint index cleanly
             targetWaypoint = ((car.CurrentWaypointIndex + 1) % wpCount + wpCount) % wpCount;
             Vector2 wpPos = track.GetWaypoint(targetWaypoint);
-            float distToWp = Vector2.Distance(car.Physics.Position, wpPos);
-            if (distToWp <= waypointReachRadius)
+            if (Vector2.Distance(car.Physics.Position, wpPos) <= waypointReachRadius)
             {
                 targetWaypoint = (targetWaypoint + 1) % wpCount;
-                wpPos = track.GetWaypoint(targetWaypoint);
             }
 
-            // 3. Compute relative distance & lateral intercept toward target player
-            float dzToPlayer = 0f;
-            float targetLateral = 0f;
+            // 3. Smooth lateral intercept with flank-side hysteresis (prevents side-to-side twitching)
+            float desiredTargetLateral = 0f;
             bool shouldKick = false;
 
-            if (_targetPlayer != null && track.TotalLength > 1f)
+            if (_targetPlayer != null && track.TotalLength > 1f && absDz <= interceptRangeMeters)
             {
-                dzToPlayer = SignedTrackDelta(car.TrackDistance, _targetPlayer.TrackDistance, track.TotalLength);
-                float absDz = Mathf.Abs(dzToPlayer);
+                float blend = Mathf.Clamp01(1f - (absDz / interceptRangeMeters));
 
-                if (absDz <= interceptRangeMeters)
+                float sideSign;
+                if (Mathf.Abs(_preferredFlankSide) > 0.1f)
                 {
-                    float blend = Mathf.Clamp01(1f - (absDz / interceptRangeMeters));
-                    // Áp sát cạnh xe người chơi (co giãn khoảng hở theo độ rộng làn 2-6 làn)
-                    float sideSign = Mathf.Abs(_preferredFlankSide) > 0.1f
-                        ? Mathf.Sign(_preferredFlankSide)
-                        : (car.LateralOffset >= _targetPlayer.LateralOffset ? 1f : -1f);
-                    float laneGap = Mathf.Clamp(track.LaneWidth * 0.35f, 1.1f, 1.8f);
-                    float desiredSideOffset = _targetPlayer.LateralOffset + sideSign * laneGap;
-                    targetLateral = Mathf.Lerp(0f, desiredSideOffset, blend);
-
-                    float dLat = Mathf.Abs(_targetPlayer.LateralOffset - car.LateralOffset);
-                    float scaledStrikeLat = Mathf.Clamp(strikeRangeLateral * (track.LaneWidth / 4f), 2.2f, 4.4f);
-                    if (absDz <= strikeRangeLongitudinal && dLat <= scaledStrikeLat && car.CanKick &&
-                        _targetPlayer.Physics.Speed > WantedPursuitModeRule.DefaultBustSpeedThreshold)
+                    sideSign = Mathf.Sign(_preferredFlankSide);
+                }
+                else
+                {
+                    float latDiff = car.LateralOffset - _targetPlayer.LateralOffset;
+                    if (Mathf.Abs(latDiff) > 1.5f)
                     {
-                        shouldKick = true;
+                        _lockedFlankSide = Mathf.Sign(latDiff);
                     }
+                    sideSign = _lockedFlankSide;
+                }
+
+                float laneGap = Mathf.Clamp(track.LaneWidth * 0.35f, 1.1f, 1.8f);
+                float desiredSideOffset = _targetPlayer.LateralOffset + sideSign * laneGap;
+                desiredTargetLateral = Mathf.Lerp(0f, desiredSideOffset, blend);
+
+                float scaledStrikeLat = Mathf.Clamp(strikeRangeLateral * (track.LaneWidth / 4f), 2.2f, 4.4f);
+                if (absDz <= strikeRangeLongitudinal && absLatDelta <= scaledStrikeLat && car.CanKick &&
+                    _targetPlayer.Physics.Speed > WantedPursuitModeRule.DefaultBustSpeedThreshold)
+                {
+                    shouldKick = true;
                 }
             }
 
-            // 4. Steer toward look-ahead aim point with intercept lateral offset
-            Vector2 nextWpPos = track.GetWaypoint(targetWaypoint + 1);
-            float lookBlend = Mathf.Clamp01(1f - distToWp / 35f) * 0.45f;
-            Vector2 baseTarget = Vector2.Lerp(wpPos, nextWpPos, lookBlend);
+            _smoothedTargetLateral = Mathf.Lerp(_smoothedTargetLateral, desiredTargetLateral, 1f - Mathf.Exp(-5.5f * dt));
 
-            Vector2 segDir = track.GetTrackDirection(targetWaypoint);
-            Vector2 segRight = new Vector2(segDir.y, -segDir.x);
-            float maxOffset = Mathf.Min(
-                track.MaxLaneCenterOffset + track.LaneWidth * 0.05f,
-                Mathf.Max(0.5f, track.TrackWidth * 0.5f - 0.1f));
-            float clampedLat = Mathf.Clamp(targetLateral, -maxOffset, maxOffset);
-            Vector2 aimPoint = baseTarget + segRight * clampedLat;
+            // 4. Corridor-filleted smooth spline guidance (matching AIRacerDriver, eliminates corner jerk)
+            float speed = car.Physics.Speed;
+            float forwardSpeed = Mathf.Max(0f, car.Physics.ForwardSpeed);
+            float speedRatio = Mathf.Clamp01(speed / Mathf.Max(10f, car.Physics.MaxSpeed));
+            float currentS = car.TrackDistance;
+
+            AIRacerDriver.SampleCorridorSmoothPath(track, currentS, out _, out Vector2 currentTangent, out _);
+
+            float nearCornerDeg = 0f;
+            float weightedCornerSeverity = 0f;
+            float maxHorizonAngle = 0f;
+            float brakingHorizon = Mathf.Clamp(forwardSpeed * 1.45f, 28f, 92f);
+
+            for (int i = 0; i < PoliceProbeOffsets.Length; i++)
+            {
+                float d = PoliceProbeOffsets[i];
+                if (d > brakingHorizon && i > 1) break;
+
+                AIRacerDriver.SampleCorridorSmoothPath(track, (currentS + d) % totalLen, out _, out Vector2 aheadTan, out float cornerAngleHere);
+                float angleDeg = Vector2.Angle(currentTangent, aheadTan);
+                float combinedTurn = Mathf.Max(angleDeg, cornerAngleHere * 0.90f);
+
+                if (d <= 24f) nearCornerDeg = Mathf.Max(nearCornerDeg, combinedTurn);
+                maxHorizonAngle = Mathf.Max(maxHorizonAngle, combinedTurn);
+
+                float distWeight = Mathf.Clamp01(1f - Mathf.Max(0f, d - 12f) / Mathf.Max(20f, brakingHorizon));
+                float normalizedTurn = Mathf.Clamp01(combinedTurn / 90f);
+                weightedCornerSeverity = Mathf.Max(weightedCornerSeverity, normalizedTurn * Mathf.Lerp(0.55f, 1.0f, distWeight));
+            }
+
+            float cornerTighten = Mathf.Clamp01(nearCornerDeg / 75f);
+            float lookAheadDist = Mathf.Lerp(11f, 23f, speedRatio) * Mathf.Lerp(1f, 0.55f, cornerTighten);
+
+            AIRacerDriver.SampleCorridorSmoothPath(track, (currentS + lookAheadDist) % totalLen, out Vector2 smoothPos, out Vector2 smoothTan, out _);
+            Vector2 smoothRight = new Vector2(smoothTan.y, -smoothTan.x);
+
+            float safeEdgeMargin = Mathf.Min(0.55f, track.LaneWidth * 0.16f);
+            float safeMaxOffset = Mathf.Max(0.5f, track.TrackWidth * 0.5f - safeEdgeMargin);
+            float clampedLat = Mathf.Clamp(_smoothedTargetLateral, -safeMaxOffset, safeMaxOffset);
+            float effectiveLat = Mathf.Abs(car.LateralOffset) > safeMaxOffset ? clampedLat * 0.4f : clampedLat;
+            Vector2 aimPoint = smoothPos + smoothRight * effectiveLat;
 
             Vector2 toTarget = (aimPoint - car.Physics.Position).normalized;
             float angleErrorDeg = SignedAngleRad(car.Physics.Forward, toTarget) * Mathf.Rad2Deg;
             float steer = Mathf.Clamp(-angleErrorDeg / Mathf.Max(5f, maxSteerAngleDeg), -1f, 1f);
 
-            // 5. Speed modulation (catch up when behind player, match pace when alongside)
+            // 5. Smooth continuous speed modulation (no bang-bang catch-up rubber-banding)
             float catchUpFactor = 1.0f;
             if (_targetPlayer != null)
             {
-                if (dzToPlayer > 8f)
-                {
-                    catchUpFactor = 1.08f; // Tăng tốc đuổi kịp khi ở phía sau người chơi
-                }
-                else if (dzToPlayer < -10f)
-                {
-                    catchUpFactor = 0.80f; // Giảm nhẹ tốc độ nếu vượt quá xa phía trước để giữ thế vây ép
-                }
+                catchUpFactor = Mathf.Lerp(0.84f, 1.08f, Mathf.InverseLerp(-14f, 14f, dzToPlayer));
             }
 
-            Vector2 dirHere = track.GetTrackDirection(targetWaypoint - 1);
-            Vector2 dirNext = track.GetTrackDirection(targetWaypoint);
-            float turnAngle = Vector2.Angle(dirHere, dirNext);
-            float sharpness = Mathf.Clamp01(turnAngle / 75f);
-
             float desiredTopSpeed = car.Physics.MaxSpeed * catchUpFactor;
-            float cornerTargetSpeed = Mathf.Lerp(desiredTopSpeed, minCornerSpeed, sharpness * 0.78f);
+            if (_targetPlayer != null && absDz <= 7f &&
+                _targetPlayer.Physics.Speed <= WantedPursuitModeRule.DefaultBustSpeedThreshold + 4f)
+            {
+                float paceTarget = Mathf.Max(minCornerSpeed * 0.35f, _targetPlayer.Physics.Speed + 3.5f);
+                float paceBlend = Mathf.Clamp01(1f - (absDz / 7f));
+                desiredTopSpeed = Mathf.Lerp(desiredTopSpeed, paceTarget, paceBlend * 0.85f);
+            }
 
-            float currentSpeed = car.Physics.ForwardSpeed;
+            float severeCornerBlend = Mathf.Clamp01((maxHorizonAngle - 55f) / 35f);
+            float cornerFactor = Mathf.Lerp(weightedCornerSeverity * 0.85f, weightedCornerSeverity, severeCornerBlend);
+            float cornerTargetSpeed = Mathf.Lerp(desiredTopSpeed, minCornerSpeed, Mathf.Clamp01(cornerFactor));
+
             float throttle = 0f;
             float brake = 0f;
 
-            if (currentSpeed > cornerTargetSpeed + 5f)
+            if (forwardSpeed > cornerTargetSpeed + 6f)
             {
-                brake = Mathf.Clamp01((currentSpeed - cornerTargetSpeed) / 14f);
+                brake = Mathf.Clamp01((forwardSpeed - cornerTargetSpeed) / 16f);
+            }
+            else if (forwardSpeed > cornerTargetSpeed + 1.2f)
+            {
+                throttle = 0.22f;
             }
             else
             {

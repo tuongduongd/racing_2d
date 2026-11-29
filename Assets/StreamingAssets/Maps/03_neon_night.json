@@ -1,7 +1,7 @@
 {
   "mapId": "neon_night",
-  "displayName": "Cao Tốc Đêm Neon",
-  "description": "Cao tốc ban đêm 5 làn nhiều khúc cua chữ S gắt, dày vật cản và cảnh sát bám gắt.",
+  "displayName": "Cao Tốc Đêm",
+  "description": "Cao tốc đêm 5 làn nhiều cua chữ S và cảnh sát bám gắt.",
   "difficultyStars": 5,
   "unlockedByDefault": true,
   "laneCount": 5,

@@ -1,7 +1,7 @@
 {
   "mapId": "coastal_highway",
   "displayName": "Đại Lộ Ven Biển",
-  "description": "Đại lộ rộng 6 làn tốc độ cao ven biển, cua dài mượt và nhiều xe tranh làn.",
+  "description": "Đại lộ 6 làn ven biển, cua dài tốc độ cao.",
   "difficultyStars": 3,
   "unlockedByDefault": true,
   "laneCount": 6,

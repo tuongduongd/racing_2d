@@ -9,7 +9,7 @@ namespace RacingGame
     /// </summary>
     public abstract class Driver : MonoBehaviour
     {
-        [SerializeField] private string driverName = "Racer";
+        [SerializeField] private string driverName = "Tay đua";
 
         public string DriverName
         {
@@ -26,6 +26,11 @@ namespace RacingGame
         /// Polymorphic capability hook enabling AI off-road recovery without runtime downcasting.
         /// </summary>
         public virtual bool UsesAiOffRoadRecovery => false;
+
+        /// <summary>
+        /// Dynamic on-track pace boost factor (e.g., AI slipstream drafting & competitive catch-up).
+        /// </summary>
+        public virtual float OnTrackPaceBoostMultiplier => 1f;
 
         public void SetDriverName(string newName)
         {

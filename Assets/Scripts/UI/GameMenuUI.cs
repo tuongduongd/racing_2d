@@ -8,21 +8,20 @@ using UnityEngine.UI;
 namespace RacingGame
 {
     /// <summary>
-    /// Giao diện Sảnh Chờ (Main Menu & Lobby), Chọn Skin (4 hãng), Chọn Map Carousel,
-    /// và Cửa hàng nâng cấp (Garage).
+    /// Giao diện Sảnh chính, Chọn xe giao hàng (4 đội), Chọn đường đua, và Xưởng nâng cấp.
     /// Tuân thủ View != Logic: mọi nghiệp vụ tiền/mở khóa/lưu dữ liệu ủy thác cho Manager.
     /// </summary>
     public class GameMenuUI : MonoBehaviour
     {
-        [Header("Banner / Logo & Hình Nền Sảnh Chờ")]
+        [Header("Tiêu đề & Hình nền sảnh chính")]
         [SerializeField] private Sprite customBannerSprite;
         [SerializeField] private Texture2D customBannerTexture;
         [SerializeField] private Sprite lobbyBackgroundSprite;
         [SerializeField] private TMP_FontAsset customTmpFont;
-        [SerializeField] private string bannerTitle = "ROAD RASH";
+        [SerializeField] private string bannerTitle = "TỐC ĐỘ ĐƯỜNG PHỐ";
         [SerializeField] private string bannerSubtitle = "CHIẾN THẦN GIAO HÀNG";
 
-        [Header("Thiết lập Scene Khởi Động (Lobby)")]
+        [Header("Thiết lập Scene khởi động")]
         [SerializeField] private bool isStandaloneLobbyScene;
         [SerializeField] private string gameplaySceneName = "SampleScene";
 
@@ -36,6 +35,7 @@ namespace RacingGame
 
         private Canvas _canvas;
         private GameObject _menuPanel;
+        private RectTransform _lobbyHeaderInner;
         private GameObject _skinSelectorPanel;
         private GameObject _garagePanel;
         private Button _outerQuitButtonX;
@@ -47,6 +47,8 @@ namespace RacingGame
 
         // Lobby Header & Command Column
         private TMP_Text _menuStatsText;
+        private TMP_Text _menuWinsText;
+        private TMP_Text _menuBestTimeText;
         private TMP_Text _lobbyFeedbackText;
         private float _lobbyFeedbackUntil;
         private TMP_Text _menuMuteLabel;
@@ -54,6 +56,12 @@ namespace RacingGame
         private Image _crtBtnImg;
         private TMP_Text _resetBtnLabel;
         private bool _confirmResetPending;
+
+        // Dirty-check caches for zero-GC RefreshMenuDynamic()
+        private int _lastMuteState = -1;
+        private int _lastHasSavedState = -1;
+        private int _lastCrtState = -1;
+        private int _lastResetPendingState = -1;
 
         private int _selectedLaps = 3;
         private DifficultyLevel _selectedDifficulty = DifficultyLevel.Normal;
@@ -79,7 +87,7 @@ namespace RacingGame
         private Image _activeBikeAccentBar;
         private Image _activeBikePreviewImage;
 
-        // Lobby Right Bottom: Map Carousel
+        // Lobby Right Bottom: Track Selector
         private Image _mapBannerImage;
         private Image _mapAccentStrip;
         private TMP_Text _mapStatusBadgeText;
@@ -97,7 +105,7 @@ namespace RacingGame
         private Color _mapFeedbackColor;
         private float _mapFeedbackUntil;
 
-        // Dedicated Skin Selector Panel (4 Brands)
+        // Dedicated Bike Selector Modal (4 Fleets)
         private readonly List<SkinCardWidgets> _skinCards = new List<SkinCardWidgets>();
         private Image _skinModalPreviewImage;
         private Image _skinModalAccentBar;
@@ -146,7 +154,16 @@ namespace RacingGame
         public int MapCount => ResolveMapManager() != null ? _mapManager.MapCount : 0;
         public TrackDefinition SelectedMap => ResolveMapManager() != null ? _mapManager.SelectedMap : null;
         public int SelectedMapIndex => ResolveMapManager() != null ? _mapManager.SelectedIndex : 0;
-        public TrackDefinition BrowsedMap => ResolveMapManager() != null ? (_mapManager.GetMapAt(_browsedMapIndex) ?? _mapManager.SelectedMap) : null;
+        public TrackDefinition BrowsedMap
+        {
+            get
+            {
+                MapManager mm = ResolveMapManager();
+                if (mm == null) return null;
+                TrackDefinition atIdx = mm.GetMapAt(_browsedMapIndex);
+                return atIdx != null ? atIdx : mm.SelectedMap;
+            }
+        }
         public int BrowsedMapIndex => _browsedMapIndex;
         public int MapTabCount => _mapTabs.Count;
         public Button MapActionButton => _mapActionButton;
@@ -203,7 +220,7 @@ namespace RacingGame
             _standaloneMidRaceSaveService = service;
             if (_canvas != null)
             {
-                RefreshMenuDynamic();
+                RefreshMenuDynamic(force: true);
             }
         }
 
@@ -424,6 +441,7 @@ namespace RacingGame
             if (_skinSelectorPanel != null)
             {
                 _skinSelectorPanel.SetActive(true);
+                if (_outerQuitButtonX != null) _outerQuitButtonX.gameObject.SetActive(false);
                 RefreshSkinCards();
             }
         }
@@ -433,6 +451,11 @@ namespace RacingGame
             if (_skinSelectorPanel != null)
             {
                 _skinSelectorPanel.SetActive(false);
+                if (_outerQuitButtonX != null)
+                {
+                    bool shouldShowQuit = !IsGarageOpen && (_menuPanel == null || _menuPanel.activeSelf);
+                    _outerQuitButtonX.gameObject.SetActive(shouldShowQuit);
+                }
                 RefreshSkinCards();
                 if (IsGarageOpen)
                 {
@@ -487,14 +510,14 @@ namespace RacingGame
             if (bought)
             {
                 SetShopFeedback(
-                    $"Đã nâng cấp {upg.GetUpgradeDisplayName(type)} lên Lv {upg.GetLevel(type)}!",
+                    $"Đã nâng {upg.GetUpgradeDisplayName(type)} lên cấp {upg.GetLevel(type)}!",
                     LobbyUiBuilder.SuccessGreen);
                 RefreshGarage(false);
                 RefreshMenu();
                 return true;
             }
 
-            SetShopFeedback($"Không đủ xu! Cần {cost:N0} XU.", LobbyUiBuilder.DangerRed);
+            SetShopFeedback($"Không đủ xu! Cần {cost:N0} xu.", LobbyUiBuilder.DangerRed);
             return false;
         }
 
@@ -541,7 +564,7 @@ namespace RacingGame
             if (mode == GameModeType.WantedPursuit)
             {
                 SuggestNightMapForWantedPursuit();
-                SetLobbyFeedback("Gợi ý bản đồ đêm (Map 03 / Map 04) • Chọn tự do mọi map đã mở", LobbyUiBuilder.SafetyAmber);
+                SetLobbyFeedback("Gợi ý đường đêm • Có thể chọn mọi đường đua đã mở", LobbyUiBuilder.SafetyAmber);
             }
             else if (_lobbyFeedbackText != null)
             {
@@ -576,7 +599,7 @@ namespace RacingGame
         {
             CrtScanlineController crt = ResolveCrtController();
             bool result = crt != null && crt.ToggleCrt();
-            RefreshMenuDynamic();
+            RefreshMenuDynamic(force: true);
             return result;
         }
 
@@ -657,12 +680,12 @@ namespace RacingGame
 
             if (unlocked)
             {
-                SetMapFeedback($"Đã mở khóa và chọn {target.DisplayName}!", LobbyUiBuilder.SuccessGreen);
+                SetMapFeedback($"Đã mở khóa {target.DisplayName}!", LobbyUiBuilder.SuccessGreen);
                 RefreshMenu();
             }
             else
             {
-                SetMapFeedback($"Không đủ tiền! Cần ${cost} để mở khóa {target.DisplayName}.", LobbyUiBuilder.DangerRed);
+                SetMapFeedback($"Không đủ xu! Cần {cost:N0} xu để mở khóa.", LobbyUiBuilder.DangerRed);
                 RefreshMapCarousel();
             }
 
@@ -724,7 +747,7 @@ namespace RacingGame
                 int cost = ResolveMapManager() != null && browsed != null
                     ? _mapManager.GetMapUnlockCost(browsed.MapId)
                     : 0;
-                SetMapFeedback($"Map đang khóa! Bấm MỞ KHÓA (${cost}) hoặc chọn map đã mở.", LobbyUiBuilder.DangerRed);
+                SetMapFeedback($"Đường đua đang khóa! Mở khóa ({cost:N0} xu) hoặc chọn đường khác.", LobbyUiBuilder.DangerRed);
                 RefreshMapCarousel();
                 return;
             }
@@ -819,13 +842,14 @@ namespace RacingGame
             if (_gameManager == null)
             {
                 bool showStandaloneGarage = IsGarageOpen;
+                bool showOuterQuit = !showStandaloneGarage && !IsSkinSelectorOpen;
                 if (_menuPanel != null && _menuPanel.activeSelf == showStandaloneGarage)
                 {
                     _menuPanel.SetActive(!showStandaloneGarage);
                 }
-                if (_outerQuitButtonX != null && _outerQuitButtonX.gameObject.activeSelf == showStandaloneGarage)
+                if (_outerQuitButtonX != null && _outerQuitButtonX.gameObject.activeSelf != showOuterQuit)
                 {
-                    _outerQuitButtonX.gameObject.SetActive(!showStandaloneGarage);
+                    _outerQuitButtonX.gameObject.SetActive(showOuterQuit);
                 }
                 if (showStandaloneGarage)
                 {
@@ -843,9 +867,10 @@ namespace RacingGame
             bool showMenu = state == GameFlowState.MainMenu;
             bool showGarage = state == GameFlowState.UpgradeShop;
 
-            if (_outerQuitButtonX != null && _outerQuitButtonX.gameObject.activeSelf != showMenu)
+            bool showQuitBtn = showMenu && !IsSkinSelectorOpen;
+            if (_outerQuitButtonX != null && _outerQuitButtonX.gameObject.activeSelf != showQuitBtn)
             {
-                _outerQuitButtonX.gameObject.SetActive(showMenu);
+                _outerQuitButtonX.gameObject.SetActive(showQuitBtn);
             }
 
             if (_menuPanel.activeSelf != showMenu)
@@ -880,7 +905,7 @@ namespace RacingGame
                     _mapFeedbackMsg = null;
                     RefreshMapCarousel();
                 }
-                RefreshMenuDynamic();
+                RefreshMenuDynamic(force: false);
             }
             else if (showGarage)
             {
@@ -898,11 +923,19 @@ namespace RacingGame
 
             if (_menuStatsText != null)
             {
-                _menuStatsText.text = $"{money:N0} XU   •   THẮNG {won}/{played}   •   KỶ LỤC {best}";
+                _menuStatsText.text = $"{money:N0} xu";
+            }
+            if (_menuWinsText != null)
+            {
+                _menuWinsText.text = $"<color=#A5B6C9>Thắng</color>  {won}/{played}";
+            }
+            if (_menuBestTimeText != null)
+            {
+                _menuBestTimeText.text = $"<color=#A5B6C9>Kỷ lục</color>  {best}";
             }
             if (_skinModalWalletText != null)
             {
-                _skinModalWalletText.text = $"{money:N0} XU";
+                _skinModalWalletText.text = $"{money:N0} xu";
             }
 
             GameModeType activeMode = SelectedGameMode;
@@ -923,7 +956,7 @@ namespace RacingGame
 
             if (_lapSectionHeader != null)
             {
-                _lapSectionHeader.text = isWantedMode ? "LUẬT CHẾ ĐỘ (SURVIVAL MODE)" : "SỐ VÒNG ĐUA (LAPS)";
+                _lapSectionHeader.text = isWantedMode ? "Luật chơi" : "Số vòng";
             }
             if (_lapButtonsRow != null && _lapButtonsRow.activeSelf == isWantedMode)
             {
@@ -938,10 +971,10 @@ namespace RacingGame
             foreach (KeyValuePair<DifficultyLevel, Image> kv in _diffBtnImgs)
             {
                 bool sel = activeDiff == kv.Key;
-                kv.Value.color = sel ? LobbyUiBuilder.SafetyAmber : LobbyUiBuilder.SurfaceHigh;
+                kv.Value.color = sel ? LobbyUiBuilder.ElectricCyan : LobbyUiBuilder.SurfaceHigh;
                 if (_diffBtnLabels.TryGetValue(kv.Key, out TMP_Text lbl) && lbl != null)
                 {
-                    lbl.color = sel ? LobbyUiBuilder.OnAmber : LobbyUiBuilder.TextPrimary;
+                    lbl.color = sel ? LobbyUiBuilder.OnCyan : LobbyUiBuilder.TextPrimary;
                 }
             }
 
@@ -958,7 +991,7 @@ namespace RacingGame
 
             RefreshSkinCards();
             RefreshMapCarousel();
-            RefreshMenuDynamic();
+            RefreshMenuDynamic(force: true);
         }
 
         private void RefreshMapCarousel()
@@ -969,7 +1002,8 @@ namespace RacingGame
             EnsureMapTabsSynced(mm);
 
             _browsedMapIndex = Mathf.Clamp(_browsedMapIndex, 0, mm.MapCount - 1);
-            TrackDefinition displayMap = mm.GetMapAt(_browsedMapIndex) ?? mm.SelectedMap;
+            TrackDefinition atIdx = mm.GetMapAt(_browsedMapIndex);
+            TrackDefinition displayMap = atIdx != null ? atIdx : mm.SelectedMap;
             if (displayMap == null) return;
 
             bool isUnlocked = mm.IsMapUnlocked(displayMap.MapId);
@@ -981,54 +1015,52 @@ namespace RacingGame
             {
                 _mapBannerImage.sprite = displayMap.PreviewBannerSprite;
                 _mapBannerImage.color = displayMap.PreviewBannerSprite != null
-                    ? (isUnlocked ? Color.white : new Color(0.55f, 0.42f, 0.42f, 1f))
+                    ? (isUnlocked ? Color.white : new Color(0.55f, 0.44f, 0.44f, 1f))
                     : new Color(0.08f, 0.10f, 0.14f, 1f);
             }
 
             if (_mapAccentStrip != null)
             {
-                _mapAccentStrip.color = isUnlocked
-                    ? (displayMap.Theme != null ? displayMap.Theme.CenterYellowLine : LobbyUiBuilder.ElectricCyan)
-                    : LobbyUiBuilder.DangerRed;
+                _mapAccentStrip.color = isUnlocked ? LobbyUiBuilder.ElectricCyan : LobbyUiBuilder.DangerRed;
             }
 
             if (_mapStatusBadgeText != null && _mapStatusBadgeBg != null)
             {
                 if (!isUnlocked)
                 {
-                    _mapStatusBadgeText.text = $"KHÓA • ${mm.GetMapUnlockCost(displayMap.MapId)}";
+                    _mapStatusBadgeText.text = $"Khóa • {mm.GetMapUnlockCost(displayMap.MapId):N0} xu";
                     _mapStatusBadgeBg.color = LobbyUiBuilder.DangerRed;
                     _mapStatusBadgeText.color = Color.white;
                 }
                 else if (isSelected)
                 {
-                    _mapStatusBadgeText.text = "ĐÃ CHỌN";
+                    _mapStatusBadgeText.text = "Đang chọn";
                     _mapStatusBadgeBg.color = LobbyUiBuilder.ElectricCyan;
                     _mapStatusBadgeText.color = LobbyUiBuilder.OnCyan;
                 }
                 else
                 {
-                    _mapStatusBadgeText.text = "ĐÃ MỞ KHÓA";
-                    _mapStatusBadgeBg.color = LobbyUiBuilder.SuccessGreen;
-                    _mapStatusBadgeText.color = LobbyUiBuilder.OnCyan;
+                    _mapStatusBadgeText.text = "Đã mở";
+                    _mapStatusBadgeBg.color = LobbyUiBuilder.SurfaceHigh;
+                    _mapStatusBadgeText.color = LobbyUiBuilder.TextPrimary;
                 }
             }
 
             if (_mapNameText != null)
             {
-                string prefix = isUnlocked ? $"MAP {idx:00}/{total:00}" : $"[KHÓA] MAP {idx:00}/{total:00}";
-                _mapNameText.text = $"{prefix}: {displayMap.DisplayName.ToUpperInvariant()}";
-                _mapNameText.color = isUnlocked ? Color.white : new Color(1f, 0.68f, 0.62f, 1f);
+                _mapNameText.text = isUnlocked
+                    ? $"{idx}/{total} • {displayMap.DisplayName}"
+                    : $"[Khóa] {displayMap.DisplayName}";
+                _mapNameText.color = isUnlocked ? LobbyUiBuilder.TextPrimary : new Color(1f, 0.76f, 0.72f, 1f);
             }
 
             if (_mapMetaText != null)
             {
-                string stars = new string('★', displayMap.DifficultyStars) + new string('☆', Mathf.Max(0, 5 - displayMap.DifficultyStars));
+                string stars = LobbyUiBuilder.FormatDifficultyStarsRich(displayMap.DifficultyStars, 5);
                 float best = mm.GetBestTime(displayMap.MapId);
                 string bestStr = best > 0f ? RaceHUD.FormatTime(best) : "--:--.--";
-                string policeTag = displayMap.EnablePoliceChase ? "CS: BẬT" : "CS: TẮT";
                 _mapMetaText.text =
-                    $"{displayMap.LaneCount} LÀN ({displayMap.TotalTrackWidth:0}m)  •  {stars}  •  x{displayMap.RewardMultiplier:0.0}  •  {policeTag}  •  KỶ LỤC {bestStr}";
+                    $"{displayMap.LaneCount} làn  •  {stars}  •  Thưởng ×{displayMap.RewardMultiplier:0.0}  •  Kỷ lục {bestStr}";
             }
 
             if (_mapDescText != null)
@@ -1041,7 +1073,7 @@ namespace RacingGame
                 else
                 {
                     _mapDescText.text = displayMap.Description;
-                    _mapDescText.color = LobbyUiBuilder.TextMuted;
+                    _mapDescText.color = new Color(0.85f, 0.90f, 0.96f, 1f);
                 }
             }
 
@@ -1051,19 +1083,19 @@ namespace RacingGame
                 {
                     int cost = mm.GetMapUnlockCost(displayMap.MapId);
                     bool canAfford = mm.CanAffordMapUnlock(displayMap.MapId);
-                    _mapActionBtnLabel.text = $"MỞ KHÓA (${cost})";
+                    _mapActionBtnLabel.text = $"MỞ KHÓA ({cost:N0} xu)";
                     _mapActionBtnImg.color = canAfford ? LobbyUiBuilder.SuccessGreen : LobbyUiBuilder.DangerRed;
                     _mapActionBtnLabel.color = canAfford ? LobbyUiBuilder.OnCyan : Color.white;
                 }
                 else if (isSelected)
                 {
-                    _mapActionBtnLabel.text = "✓ ĐANG CHỌN";
+                    _mapActionBtnLabel.text = "✓ Đang chọn";
                     _mapActionBtnImg.color = LobbyUiBuilder.ElectricCyan;
                     _mapActionBtnLabel.color = LobbyUiBuilder.OnCyan;
                 }
                 else
                 {
-                    _mapActionBtnLabel.text = "CHỌN MAP";
+                    _mapActionBtnLabel.text = "Chọn đường";
                     _mapActionBtnImg.color = LobbyUiBuilder.SafetyAmber;
                     _mapActionBtnLabel.color = LobbyUiBuilder.OnAmber;
                 }
@@ -1080,17 +1112,17 @@ namespace RacingGame
                 bool tabBrowsed = i == _browsedMapIndex;
 
                 string shortName = tabDef.DisplayName;
-                if (shortName.Length > 15) shortName = shortName.Substring(0, 14) + "…";
+                if (shortName.Length > 14) shortName = shortName.Substring(0, 13) + "…";
 
                 if (!tabUnlocked)
                 {
-                    tab.Label.text = $"[KHÓA] {shortName}";
-                    tab.Bg.color = tabBrowsed ? new Color(0.46f, 0.20f, 0.20f) : new Color(0.18f, 0.14f, 0.16f);
-                    tab.Label.color = new Color(0.95f, 0.72f, 0.70f);
+                    tab.Label.text = $"Khóa • {shortName}";
+                    tab.Bg.color = tabBrowsed ? new Color(0.42f, 0.18f, 0.19f) : new Color(0.18f, 0.14f, 0.16f);
+                    tab.Label.color = new Color(0.95f, 0.76f, 0.74f);
                 }
                 else if (tabSelected)
                 {
-                    tab.Label.text = $"▶ {shortName}";
+                    tab.Label.text = shortName;
                     tab.Bg.color = LobbyUiBuilder.ElectricCyan;
                     tab.Label.color = LobbyUiBuilder.OnCyan;
                 }
@@ -1132,8 +1164,8 @@ namespace RacingGame
             int count = mm.MapCount;
             if (count <= 0) return;
 
-            const float totalWidth = 612f;
-            const float gap = 6f;
+            const float totalWidth = 592f;
+            const float gap = 8f;
             float tabWidth = (totalWidth - gap * (count - 1)) / count;
 
             for (int i = 0; i < count; i++)
@@ -1148,7 +1180,7 @@ namespace RacingGame
                     def.DisplayName,
                     i * (tabWidth + gap),
                     tabWidth,
-                    28f,
+                    38f,
                     idx => FocusOrSelectMapIndex(idx),
                     customTmpFont);
                 _mapTabs.Add(tab);
@@ -1172,12 +1204,12 @@ namespace RacingGame
 
                 if (_selectedSkinStatusText != null)
                 {
-                    _selectedSkinStatusText.text = activeData.DisplayName.ToUpperInvariant();
-                    _selectedSkinStatusText.color = Color.Lerp(activeData.PrimaryColor, Color.white, 0.35f);
+                    _selectedSkinStatusText.text = activeData.DisplayName;
+                    _selectedSkinStatusText.color = LobbyUiBuilder.TextPrimary;
                 }
                 if (_activeBikeTaglineText != null)
                 {
-                    _activeBikeTaglineText.text = activeData.Tagline.ToUpperInvariant();
+                    _activeBikeTaglineText.text = activeData.Tagline;
                 }
                 if (_activeBikeAccentBar != null)
                 {
@@ -1199,8 +1231,8 @@ namespace RacingGame
                 }
                 if (_skinModalBrandTitle != null)
                 {
-                    _skinModalBrandTitle.text = activeData.DisplayName.ToUpperInvariant();
-                    _skinModalBrandTitle.color = Color.Lerp(activeData.PrimaryColor, Color.white, 0.35f);
+                    _skinModalBrandTitle.text = activeData.DisplayName;
+                    _skinModalBrandTitle.color = LobbyUiBuilder.TextPrimary;
                 }
                 if (_skinModalBrandTagline != null)
                 {
@@ -1216,20 +1248,20 @@ namespace RacingGame
 
                 if (data != null)
                 {
-                    card.NameText.text = data.DisplayName.ToUpperInvariant();
+                    card.NameText.text = data.DisplayName;
                     card.TaglineText.text = data.Tagline;
                     card.HeaderStrip.color = data.PrimaryColor;
                     card.PreviewIcon.sprite = ResolveSkinPreviewSprite(data);
                 }
 
                 card.CardBg.color = isSelected
-                    ? new Color(0.11f, 0.21f, 0.26f, 0.98f)
-                    : LobbyUiBuilder.SurfaceContainer;
-                card.SelectBtnLabel.text = isSelected ? "✓ ĐANG CHỌN" : "CHỌN SKIN";
+                    ? new Color(0.11f, 0.21f, 0.27f, 0.98f)
+                    : LobbyUiBuilder.SurfaceLow;
+                card.SelectBtnLabel.text = isSelected ? "✓ Đang chọn" : "Chọn xe";
                 card.SelectBtnImg.color = isSelected
                     ? LobbyUiBuilder.ElectricCyan
-                    : (data != null ? Color.Lerp(data.PrimaryColor, LobbyUiBuilder.SurfaceHigh, 0.45f) : LobbyUiBuilder.SurfaceHigh);
-                card.SelectBtnLabel.color = isSelected ? LobbyUiBuilder.OnCyan : Color.white;
+                    : LobbyUiBuilder.SurfaceHigh;
+                card.SelectBtnLabel.color = isSelected ? LobbyUiBuilder.OnCyan : LobbyUiBuilder.TextPrimary;
             }
         }
 
@@ -1242,41 +1274,59 @@ namespace RacingGame
             return BikePaletteSwapper.GetOrCreateSet(data).Upright0;
         }
 
-        private void RefreshMenuDynamic()
+        private void RefreshMenuDynamic(bool force = false)
         {
             if (_menuMuteLabel != null && _gameManager != null && _gameManager.AudioService != null)
             {
-                _menuMuteLabel.text = _gameManager.AudioService.IsMuted ? "ÂM: TẮT" : "ÂM: BẬT";
+                int muteState = _gameManager.AudioService.IsMuted ? 1 : 0;
+                if (force || muteState != _lastMuteState)
+                {
+                    _lastMuteState = muteState;
+                    _menuMuteLabel.text = muteState == 1 ? "Âm thanh: Tắt" : "Âm thanh: Bật";
+                }
             }
 
-            bool hasSavedRace = HasSavedMidRace;
-            if (_continueSavedRaceButton != null)
+            int savedState = HasSavedMidRace ? 1 : 0;
+            if (force || savedState != _lastHasSavedState)
             {
-                _continueSavedRaceButton.gameObject.SetActive(hasSavedRace);
-            }
-            if (_playButton != null)
-            {
-                RectTransform playRt = _playButton.GetComponent<RectTransform>();
-                if (playRt != null)
+                _lastHasSavedState = savedState;
+                bool hasSavedRace = savedState == 1;
+                if (_continueSavedRaceButton != null)
                 {
-                    playRt.sizeDelta = new Vector2(hasSavedRace ? 344f : 556f, 70f);
+                    _continueSavedRaceButton.gameObject.SetActive(hasSavedRace);
+                }
+                if (_playButton != null)
+                {
+                    RectTransform playRt = _playButton.GetComponent<RectTransform>();
+                    if (playRt != null)
+                    {
+                        playRt.sizeDelta = new Vector2(hasSavedRace ? 344f : 548f, 64f);
+                    }
                 }
             }
 
             if (_crtBtnLabel != null)
             {
                 CrtScanlineController crt = ResolveCrtController();
-                bool crtOn = crt != null && crt.IsEnabled;
-                _crtBtnLabel.text = crtOn ? "CRT FX: BẬT" : "CRT FX: TẮT";
-                if (_crtBtnImg != null)
+                int crtState = (crt != null && crt.IsEnabled) ? 1 : 0;
+                if (force || crtState != _lastCrtState)
                 {
-                    _crtBtnImg.color = crtOn ? new Color(0.08f, 0.24f, 0.28f, 1f) : LobbyUiBuilder.SurfaceHigh;
+                    _lastCrtState = crtState;
+                    bool crtOn = crtState == 1;
+                    _crtBtnLabel.text = crtOn ? "Màn hình cổ: Bật" : "Màn hình cổ: Tắt";
+                    _crtBtnLabel.color = crtOn ? LobbyUiBuilder.ElectricCyan : LobbyUiBuilder.TextPrimary;
+                    if (_crtBtnImg != null)
+                    {
+                        _crtBtnImg.color = crtOn ? new Color(0.08f, 0.24f, 0.28f, 1f) : LobbyUiBuilder.SurfaceHigh;
+                    }
                 }
             }
 
-            if (_resetBtnLabel != null)
+            int resetState = _confirmResetPending ? 1 : 0;
+            if (_resetBtnLabel != null && (force || resetState != _lastResetPendingState))
             {
-                _resetBtnLabel.text = _confirmResetPending ? "BẤM LẦN 2 ĐỂ XÓA!" : "XÓA DỮ LIỆU";
+                _lastResetPendingState = resetState;
+                _resetBtnLabel.text = _confirmResetPending ? "Bấm lại để xóa" : "Đặt lại";
             }
         }
 
@@ -1289,7 +1339,7 @@ namespace RacingGame
 
             if (_garageWidgets.MoneyText != null)
             {
-                _garageWidgets.MoneyText.text = $"{upg.Money:N0} XU";
+                _garageWidgets.MoneyText.text = $"{upg.Money:N0} xu";
             }
 
             BikeSkinData activeSkin = _skinManager != null ? _skinManager.SelectedSkin : null;
@@ -1297,8 +1347,8 @@ namespace RacingGame
             {
                 if (_garageWidgets.BikeBrandTitleText != null)
                 {
-                    _garageWidgets.BikeBrandTitleText.text = activeSkin.DisplayName.ToUpperInvariant();
-                    _garageWidgets.BikeBrandTitleText.color = Color.Lerp(activeSkin.PrimaryColor, Color.white, 0.35f);
+                    _garageWidgets.BikeBrandTitleText.text = activeSkin.DisplayName;
+                    _garageWidgets.BikeBrandTitleText.color = LobbyUiBuilder.TextPrimary;
                 }
                 if (_garageWidgets.BikeTaglineText != null)
                 {
@@ -1317,14 +1367,13 @@ namespace RacingGame
             ReadGarageTelemetry(upg, out float maxSpeed, out float enginePower, out float brakePower, out float grip, out float mass);
             int maxKmh = Mathf.RoundToInt(maxSpeed * 3.6f);
 
-            if (_garageWidgets.SpeedValueText != null) _garageWidgets.SpeedValueText.text = $"{maxKmh} KM/H";
+            if (_garageWidgets.SpeedValueText != null) _garageWidgets.SpeedValueText.text = $"{maxKmh} km/h";
             if (_garageWidgets.PowerValueText != null) _garageWidgets.PowerValueText.text = $"{enginePower:F0} W";
             if (_garageWidgets.BrakeValueText != null) _garageWidgets.BrakeValueText.text = $"{brakePower:F0} N";
             if (_garageWidgets.GripValueText != null) _garageWidgets.GripValueText.text = $"{grip:F1}";
             if (_garageWidgets.StatsSummaryText != null)
             {
-                _garageWidgets.StatsSummaryText.text =
-                    $"MAX {maxKmh} KM/H  •  POWER {enginePower:F0}  •  PHANH {brakePower:F0}  •  BÁM {grip:F1}  •  {mass:F0} KG";
+                _garageWidgets.StatsSummaryText.text = $"Tối đa {maxKmh} km/h  •  Khối lượng {mass:F0} kg";
             }
 
             if (snapBars)
@@ -1344,26 +1393,26 @@ namespace RacingGame
                 bool canAfford = upg.CanAfford(card.Type);
                 int cost = upg.GetUpgradeCost(card.Type);
 
-                card.TitleText.text = upg.GetUpgradeDisplayName(card.Type).ToUpperInvariant();
-                card.LevelBadgeText.text = isMax ? "MAX" : $"LV {level}/{CarUpgradeSystem.MaxUpgradeLevel}";
-                card.LevelBadgeBg.color = isMax ? LobbyUiBuilder.SuccessGreen : LobbyUiBuilder.SurfaceHigh;
+                card.TitleText.text = upg.GetUpgradeDisplayName(card.Type);
+                card.LevelBadgeText.text = isMax ? "Tối đa" : $"Cấp {level}/{CarUpgradeSystem.MaxUpgradeLevel}";
+                card.LevelBadgeBg.color = isMax ? LobbyUiBuilder.SuccessGreen : LobbyUiBuilder.SurfaceContainer;
                 card.LevelBadgeText.color = isMax ? LobbyUiBuilder.OnCyan : LobbyUiBuilder.SafetyAmber;
                 card.EffectText.text = upg.GetUpgradeEffectText(card.Type);
-                card.CostText.text = isMax ? "TỐI ĐA" : $"{cost:N0} XU";
+                card.CostText.text = isMax ? "Đã đạt tối đa" : $"Giá: {cost:N0} xu";
                 card.CostText.color = isMax
                     ? LobbyUiBuilder.SuccessGreen
                     : (canAfford ? LobbyUiBuilder.SafetyAmber : LobbyUiBuilder.DangerRed);
-                card.ButtonLabel.text = isMax ? "✓ ĐẠT TỐI ĐA" : $"NÂNG CẤP [LV {level + 1}]";
+                card.ButtonLabel.text = isMax ? "✓ Hoàn tất" : $"Nâng lên cấp {level + 1}";
                 card.ButtonImg.color = isMax
-                    ? LobbyUiBuilder.SurfaceHigh
-                    : (canAfford ? LobbyUiBuilder.ElectricCyan : new Color(0.45f, 0.16f, 0.16f, 1f));
+                    ? LobbyUiBuilder.SurfaceContainer
+                    : (canAfford ? LobbyUiBuilder.ElectricCyan : new Color(0.36f, 0.16f, 0.17f, 1f));
                 card.ButtonLabel.color = isMax
                     ? LobbyUiBuilder.TextMuted
-                    : (canAfford ? LobbyUiBuilder.OnCyan : Color.white);
+                    : (canAfford ? LobbyUiBuilder.OnCyan : LobbyUiBuilder.TextPrimary);
 
                 for (int p = 0; p < card.LevelPips.Count; p++)
                 {
-                    card.LevelPips[p].color = p < level ? LobbyUiBuilder.SafetyAmber : LobbyUiBuilder.SurfaceLowest;
+                    card.LevelPips[p].color = p < level ? LobbyUiBuilder.SafetyAmber : LobbyUiBuilder.SurfaceContainer;
                 }
             }
         }
@@ -1447,13 +1496,14 @@ namespace RacingGame
 
         private void BuildOuterQuitButton()
         {
+            Transform parent = _lobbyHeaderInner != null ? (Transform)_lobbyHeaderInner : _canvas.transform;
             _outerQuitButtonX = LobbyUiBuilder.CreateCyberButton(
-                _canvas.transform,
+                parent,
                 "QuitButtonX",
-                "[X] THOÁT",
-                LobbyUiBuilder.DangerRed,
-                Color.white,
-                12f,
+                "Thoát",
+                new Color(0.45f, 0.15f, 0.16f, 1f),
+                LobbyUiBuilder.TextPrimary,
+                LobbyUiBuilder.FontCaption,
                 null,
                 customTmpFont);
 
@@ -1461,8 +1511,8 @@ namespace RacingGame
             rt.anchorMin = new Vector2(1f, 1f);
             rt.anchorMax = new Vector2(1f, 1f);
             rt.pivot = new Vector2(1f, 1f);
-            rt.anchoredPosition = new Vector2(-24f, -10f);
-            rt.sizeDelta = new Vector2(96f, 36f);
+            rt.anchoredPosition = new Vector2(-32f, -11f);
+            rt.sizeDelta = new Vector2(92f, 40f);
 
             _outerQuitButtonX.onClick.AddListener(TriggerQuit);
         }
@@ -1474,14 +1524,14 @@ namespace RacingGame
             RectTransform rootRt = _menuPanel.AddComponent<RectTransform>();
             LobbyUiBuilder.StretchFill(rootRt);
 
-            // 1. Full-screen Lobby Background + Cyber Gradient Scrim
+            // 1. Background + calm dark gradient scrim
             GameObject bgObj = new GameObject("LobbyBackground");
             bgObj.transform.SetParent(_menuPanel.transform, false);
             _lobbyBackgroundImg = bgObj.AddComponent<Image>();
             _lobbyBackgroundImg.sprite = lobbyBackgroundSprite;
             _lobbyBackgroundImg.color = lobbyBackgroundSprite != null
                 ? Color.white
-                : new Color(0.06f, 0.08f, 0.11f, 0.85f);
+                : LobbyUiBuilder.BgAsphalt;
             _lobbyBackgroundImg.preserveAspect = false;
             _lobbyBackgroundImg.raycastTarget = false;
             LobbyUiBuilder.StretchFill(_lobbyBackgroundImg.rectTransform);
@@ -1490,47 +1540,51 @@ namespace RacingGame
             scrimObj.transform.SetParent(_menuPanel.transform, false);
             Image scrimImg = scrimObj.AddComponent<Image>();
             scrimImg.sprite = LobbyUiBuilder.GetSoftDarkScrimSprite();
-            scrimImg.color = new Color(1f, 1f, 1f, 0.90f);
+            scrimImg.color = new Color(1f, 1f, 1f, 0.92f);
             scrimImg.raycastTarget = false;
             LobbyUiBuilder.StretchFill(scrimImg.rectTransform);
 
-            // 2. Top Header Bar (56px)
+            // 2. Top Header Bar (62px full-bleed with centered 1280px inner controls)
             Image headerBar = LobbyUiBuilder.CreateCyberPanel(
                 _menuPanel.transform, "LobbyHeaderBar", LobbyUiBuilder.SurfaceLowest);
-            LobbyUiBuilder.PlaceTop(headerBar.rectTransform, 0f, 1280f, 56f);
+            LobbyUiBuilder.PlaceTop(headerBar.rectTransform, 0f, 1280f, 62f);
             headerBar.rectTransform.anchorMin = new Vector2(0f, 1f);
             headerBar.rectTransform.anchorMax = new Vector2(1f, 1f);
-            headerBar.rectTransform.sizeDelta = new Vector2(0f, 56f);
+            headerBar.rectTransform.sizeDelta = new Vector2(0f, 62f);
+
+            _lobbyHeaderInner = LobbyUiBuilder.CreateHeaderInnerContainer(headerBar.transform, "LobbyHeaderInner", 1280f, 62f);
 
             GameObject bannerObj = new GameObject("LobbyBanner");
-            bannerObj.transform.SetParent(headerBar.transform, false);
+            bannerObj.transform.SetParent(_lobbyHeaderInner, false);
             _bannerImage = bannerObj.AddComponent<Image>();
             _bannerImage.sprite = ResolveBannerSprite();
             _bannerImage.preserveAspect = true;
             _bannerImage.raycastTarget = false;
-            LobbyUiBuilder.PlaceTopLeft(_bannerImage.rectTransform, 24f, -10f, 120f, 36f);
+            LobbyUiBuilder.PlaceTopLeft(_bannerImage.rectTransform, 32f, -15f, 108f, 32f);
 
-            TMP_Text logoTitle = LobbyUiBuilder.CreateTmpText(
-                headerBar.transform, "HeaderLogoTitle", bannerTitle, 20f, LobbyUiBuilder.ElectricCyan,
-                TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(logoTitle.rectTransform, 154f, -8f, 180f, 22f);
+            Image walletPill = LobbyUiBuilder.CreateCyberPanel(_lobbyHeaderInner, "WalletPill", LobbyUiBuilder.SurfaceContainer);
+            LobbyUiBuilder.PlaceTopRight(walletPill.rectTransform, -740f, -11f, 146f, 40f);
+            _menuStatsText = LobbyUiBuilder.CreateWalletContent(
+                walletPill, "Stats", "200 xu", LobbyUiBuilder.FontCaption, customTmpFont);
 
-            TMP_Text logoSub = LobbyUiBuilder.CreateTmpText(
-                headerBar.transform, "HeaderLogoSub", "ARCADE MOTORBIKE 2D", 10f, LobbyUiBuilder.SafetyAmber,
-                TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(logoSub.rectTransform, 154f, -30f, 180f, 16f);
+            Image winsBox = LobbyUiBuilder.CreateCyberPanel(_lobbyHeaderInner, "WinsStatBox", LobbyUiBuilder.SurfaceContainer);
+            LobbyUiBuilder.PlaceTopRight(winsBox.rectTransform, -612f, -11f, 116f, 40f);
+            _menuWinsText = LobbyUiBuilder.CreateTmpText(
+                winsBox.transform, "WinsStat", "<color=#A5B6C9>Thắng</color>  0/0", LobbyUiBuilder.FontCaption,
+                LobbyUiBuilder.TextPrimary, TextAlignmentOptions.Center, FontStyles.Bold, customTmpFont);
+            LobbyUiBuilder.StretchFill(_menuWinsText.rectTransform, 8f, 2f);
 
-            Image walletPill = LobbyUiBuilder.CreateCyberPanel(headerBar.transform, "WalletPill", LobbyUiBuilder.SurfaceHigh);
-            LobbyUiBuilder.PlaceTopRight(walletPill.rectTransform, -356f, -10f, 390f, 36f);
-            _menuStatsText = LobbyUiBuilder.CreateTmpText(
-                walletPill.transform, "Stats", "200 XU", 12f, LobbyUiBuilder.SafetyAmber,
-                TextAlignmentOptions.Center, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.StretchFill(_menuStatsText.rectTransform, 10f, 2f);
+            Image bestTimeBox = LobbyUiBuilder.CreateCyberPanel(_lobbyHeaderInner, "BestTimeStatBox", LobbyUiBuilder.SurfaceContainer);
+            LobbyUiBuilder.PlaceTopRight(bestTimeBox.rectTransform, -450f, -11f, 152f, 40f);
+            _menuBestTimeText = LobbyUiBuilder.CreateTmpText(
+                bestTimeBox.transform, "BestTimeStat", "<color=#A5B6C9>Kỷ lục</color>  --:--.--", LobbyUiBuilder.FontCaption,
+                LobbyUiBuilder.TextPrimary, TextAlignmentOptions.Center, FontStyles.Bold, customTmpFont);
+            LobbyUiBuilder.StretchFill(_menuBestTimeText.rectTransform, 8f, 2f);
 
             Button muteBtn = LobbyUiBuilder.CreateCyberButton(
-                headerBar.transform, "MuteBtn", "ÂM: BẬT",
-                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, 11f, null, customTmpFont);
-            LobbyUiBuilder.PlaceTopRight(muteBtn.GetComponent<RectTransform>(), -248f, -10f, 100f, 36f);
+                _lobbyHeaderInner, "MuteBtn", "Âm thanh: Bật",
+                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, LobbyUiBuilder.FontCaption, null, customTmpFont);
+            LobbyUiBuilder.PlaceTopRight(muteBtn.GetComponent<RectTransform>(), -298f, -11f, 140f, 40f);
             _menuMuteLabel = LobbyUiBuilder.GetPrimaryLabel(muteBtn);
             muteBtn.onClick.AddListener(() =>
             {
@@ -1538,146 +1592,125 @@ namespace RacingGame
                 {
                     _gameManager.AudioService.ToggleMute();
                 }
-                RefreshMenuDynamic();
+                RefreshMenuDynamic(force: true);
             });
 
             Button crtBtn = LobbyUiBuilder.CreateCyberButton(
-                headerBar.transform, "CrtToggleBtn", "CRT FX: BẬT",
-                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.ElectricCyan, 11f, null, customTmpFont);
-            LobbyUiBuilder.PlaceTopRight(crtBtn.GetComponent<RectTransform>(), -128f, -10f, 112f, 36f);
+                _lobbyHeaderInner, "CrtToggleBtn", "Màn hình cổ: Bật",
+                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, LobbyUiBuilder.FontCaption, null, customTmpFont);
+            LobbyUiBuilder.PlaceTopRight(crtBtn.GetComponent<RectTransform>(), -134f, -11f, 154f, 40f);
             _crtBtnImg = crtBtn.GetComponent<Image>();
             _crtBtnLabel = LobbyUiBuilder.GetPrimaryLabel(crtBtn);
             crtBtn.onClick.AddListener(() => ToggleCrtFromLobby());
 
-            // 3. Left Command Column (x = 32, y = -74, w = 556)
-            TMP_Text tagBadge = LobbyUiBuilder.CreateTmpText(
-                _menuPanel.transform, "EditionTag", "OFFLINE ARCADE EDITION // V2.0", 11f, LobbyUiBuilder.SafetyAmber,
-                TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(tagBadge.rectTransform, 32f, -74f, 540f, 20f);
+            // Centered 1280x720 safe content container (prevents overlap/clipping on ultrawide & 4:3)
+            RectTransform safeContent = LobbyUiBuilder.CreateCenteredSafeFrame(_menuPanel.transform, "LobbySafeContent", 1280f, 720f);
 
+            // 3. Left Command Column (x = 36, w = 548)
             TMP_Text heroTitle = LobbyUiBuilder.CreateTmpText(
-                _menuPanel.transform, "HeroTitle", bannerTitle, 54f, LobbyUiBuilder.ElectricCyan,
+                safeContent, "HeroTitle", bannerTitle, LobbyUiBuilder.FontDisplay, LobbyUiBuilder.TextPrimary,
                 TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(heroTitle.rectTransform, 30f, -94f, 550f, 58f);
+            LobbyUiBuilder.PlaceTopLeft(heroTitle.rectTransform, 36f, -80f, 548f, 48f);
 
             TMP_Text heroSub = LobbyUiBuilder.CreateTmpText(
-                _menuPanel.transform, "HeroSubtitle", bannerSubtitle, 28f, LobbyUiBuilder.SafetyAmber,
+                safeContent, "HeroSubtitle", bannerSubtitle, LobbyUiBuilder.FontHeading, LobbyUiBuilder.SafetyAmber,
                 TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(heroSub.rectTransform, 32f, -150f, 550f, 34f);
-
-            TMP_Text heroDesc = LobbyUiBuilder.CreateTmpText(
-                _menuPanel.transform, "HeroDesc",
-                "Đua xe tay ga đường phố bất quy tắc. Đạp xe đối thủ, né chướng ngại vật và bứt tốc qua 4 cung đường!",
-                13f, LobbyUiBuilder.TextMuted, TextAlignmentOptions.TopLeft, FontStyles.Normal, customTmpFont, wrap: true);
-            LobbyUiBuilder.PlaceTopLeft(heroDesc.rectTransform, 32f, -190f, 548f, 40f);
+            LobbyUiBuilder.PlaceTopLeft(heroSub.rectTransform, 36f, -130f, 548f, 28f);
 
             _playButton = LobbyUiBuilder.CreateCyberButton(
-                _menuPanel.transform,
+                safeContent,
                 "PlayBtn",
-                "▶  CHƠI NGAY (PLAY)",
+                "► VÀO ĐUA",
                 LobbyUiBuilder.ElectricCyan,
                 LobbyUiBuilder.OnCyan,
-                22f,
-                "XUẤT PHÁT ĐẤU TRƯỜNG TỐC ĐỘ ĐƯỜNG PHỐ",
+                21f,
+                null,
                 customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(_playButton.GetComponent<RectTransform>(), 32f, -242f, 556f, 70f);
+            LobbyUiBuilder.PlaceTopLeft(_playButton.GetComponent<RectTransform>(), 36f, -176f, 548f, 64f);
             _playButton.onClick.AddListener(OnPlayButtonClicked);
 
             _continueSavedRaceButton = LobbyUiBuilder.CreateCyberButton(
-                _menuPanel.transform,
+                safeContent,
                 "ContinueSavedRaceBtn",
-                "▶  TIẾP TỤC VÁN",
+                "► TIẾP TỤC",
                 LobbyUiBuilder.SuccessGreen,
                 LobbyUiBuilder.OnCyan,
-                16f,
-                "KHÔI PHỤC VÁN ĐANG ĐUA",
+                17f,
+                null,
                 customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(_continueSavedRaceButton.GetComponent<RectTransform>(), 388f, -242f, 200f, 70f);
+            LobbyUiBuilder.PlaceTopLeft(_continueSavedRaceButton.GetComponent<RectTransform>(), 392f, -176f, 192f, 64f);
             _continueSavedRaceButton.onClick.AddListener(OnContinueSavedRaceClicked);
             _continueSavedRaceButton.gameObject.SetActive(false);
 
-            const float actionBtnY = -324f;
-            const float actionBtnW = 178f;
-            const float actionBtnGap = 11f;
+            const float actionBtnY = -254f;
+            const float actionBtnW = 174f;
+            const float actionBtnGap = 13f;
 
             Button skinModalBtn = LobbyUiBuilder.CreateCyberButton(
-                _menuPanel.transform, "OpenSkinsBtn", "CHỌN SKIN (4 HÃNG)",
-                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, 13f,
-                "Xanh SM • Shopee • Grab • Ahamove", customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(skinModalBtn.GetComponent<RectTransform>(), 32f, actionBtnY, actionBtnW, 62f);
+                safeContent, "OpenSkinsBtn", "Chọn xe",
+                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, LobbyUiBuilder.FontBody, null, customTmpFont);
+            LobbyUiBuilder.PlaceTopLeft(skinModalBtn.GetComponent<RectTransform>(), 36f, actionBtnY, actionBtnW, 50f);
             skinModalBtn.onClick.AddListener(OpenSkinSelector);
 
             Button garageBtn = LobbyUiBuilder.CreateCyberButton(
-                _menuPanel.transform, "GarageBtn", "GARAGE NÂNG CẤP",
-                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.SafetyAmber, 13f,
-                "Động cơ • Phanh • Bám • Trọng lượng", customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(garageBtn.GetComponent<RectTransform>(), 32f + (actionBtnW + actionBtnGap), actionBtnY, actionBtnW, 62f);
+                safeContent, "GarageBtn", "Nâng cấp",
+                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.SafetyAmber, LobbyUiBuilder.FontBody, null, customTmpFont);
+            LobbyUiBuilder.PlaceTopLeft(garageBtn.GetComponent<RectTransform>(), 36f + (actionBtnW + actionBtnGap), actionBtnY, actionBtnW, 50f);
             garageBtn.onClick.AddListener(OpenGarageFromLobby);
 
             Button resetBtn = LobbyUiBuilder.CreateCyberButton(
-                _menuPanel.transform, "ResetBtn", "XÓA DỮ LIỆU",
-                new Color(0.28f, 0.14f, 0.14f, 1f), LobbyUiBuilder.TextPrimary, 13f,
-                "Đặt lại tiền & map đã mở", customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(resetBtn.GetComponent<RectTransform>(), 32f + 2f * (actionBtnW + actionBtnGap), actionBtnY, actionBtnW, 62f);
+                safeContent, "ResetBtn", "Đặt lại",
+                new Color(0.28f, 0.14f, 0.15f, 1f), LobbyUiBuilder.TextPrimary, LobbyUiBuilder.FontBody, null, customTmpFont);
+            LobbyUiBuilder.PlaceTopLeft(resetBtn.GetComponent<RectTransform>(), 36f + 2f * (actionBtnW + actionBtnGap), actionBtnY, actionBtnW, 50f);
             _resetBtnLabel = LobbyUiBuilder.GetPrimaryLabel(resetBtn);
             resetBtn.onClick.AddListener(OnResetSaveClicked);
 
-            // Race Settings Box (Game Mode + Difficulty + Laps / Survival Badge)
+            // Race Settings Card (cleanly grouped Mode + Difficulty + Laps)
             Image settingsPanel = LobbyUiBuilder.CreateCyberPanel(
-                _menuPanel.transform, "RaceSettingsBox", LobbyUiBuilder.SurfaceLow, LobbyUiBuilder.OutlineVariant);
-            LobbyUiBuilder.PlaceTopLeft(settingsPanel.rectTransform, 32f, -396f, 556f, 274f);
-
-            TMP_Text settingsTitle = LobbyUiBuilder.CreateTmpText(
-                settingsPanel.transform, "SettingsHeader", "CẤU HÌNH TRẬN ĐẤU (RACE SETTINGS)", 12f,
-                LobbyUiBuilder.ElectricCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(settingsTitle.rectTransform, 16f, -10f, 360f, 20f);
-
-            TMP_Text localBadge = LobbyUiBuilder.CreateTmpText(
-                settingsPanel.transform, "LocalBadge", "ARCADE LOCAL", 10f,
-                LobbyUiBuilder.TextMuted, TextAlignmentOptions.MidlineRight, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopRight(localBadge.rectTransform, -16f, -12f, 140f, 18f);
+                safeContent, "RaceSettingsBox", LobbyUiBuilder.SurfaceLow);
+            LobbyUiBuilder.PlaceTopLeft(settingsPanel.rectTransform, 36f, -318f, 548f, 344f);
 
             TMP_Text modeHeader = LobbyUiBuilder.CreateTmpText(
-                settingsPanel.transform, "ModeLabel", "CHẾ ĐỘ CHƠI (GAME MODE)", 11f,
+                settingsPanel.transform, "ModeLabel", "Chế độ", LobbyUiBuilder.FontCaption,
                 LobbyUiBuilder.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(modeHeader.rectTransform, 16f, -34f, 280f, 18f);
+            LobbyUiBuilder.PlaceTopLeft(modeHeader.rectTransform, 20f, -18f, 240f, 22f);
 
             _classicModeBtn = LobbyUiBuilder.CreateCyberButton(
-                settingsPanel.transform, "ModeBtn_ClassicRace", "ĐUA CỔ ĐIỂN",
-                LobbyUiBuilder.ElectricCyan, LobbyUiBuilder.OnCyan, 12.5f, null, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(_classicModeBtn.GetComponent<RectTransform>(), 16f, -54f, 258f, 38f);
+                settingsPanel.transform, "ModeBtn_ClassicRace", "Đua cổ điển",
+                LobbyUiBuilder.ElectricCyan, LobbyUiBuilder.OnCyan, LobbyUiBuilder.FontBody, null, customTmpFont);
+            LobbyUiBuilder.PlaceTopLeft(_classicModeBtn.GetComponent<RectTransform>(), 20f, -46f, 248f, 44f);
             _classicModeBtnImg = _classicModeBtn.GetComponent<Image>();
             _classicModeBtnLabel = LobbyUiBuilder.GetPrimaryLabel(_classicModeBtn);
             _classicModeBtn.onClick.AddListener(() => SelectGameModeFromLobby(GameModeType.ClassicRace));
 
             _wantedModeBtn = LobbyUiBuilder.CreateCyberButton(
-                settingsPanel.transform, "ModeBtn_WantedPursuit", "BÃO ĐÊM TRUY NÃ",
-                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, 12.5f, null, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(_wantedModeBtn.GetComponent<RectTransform>(), 282f, -54f, 258f, 38f);
+                settingsPanel.transform, "ModeBtn_WantedPursuit", "Truy nã đêm",
+                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, LobbyUiBuilder.FontBody, null, customTmpFont);
+            LobbyUiBuilder.PlaceTopLeft(_wantedModeBtn.GetComponent<RectTransform>(), 280f, -46f, 248f, 44f);
             _wantedModeBtnImg = _wantedModeBtn.GetComponent<Image>();
             _wantedModeBtnLabel = LobbyUiBuilder.GetPrimaryLabel(_wantedModeBtn);
             _wantedModeBtn.onClick.AddListener(() => SelectGameModeFromLobby(GameModeType.WantedPursuit));
 
             TMP_Text diffHeader = LobbyUiBuilder.CreateTmpText(
-                settingsPanel.transform, "DiffLabel", "ĐỘ KHÓ AI ĐỐI THỦ", 11f,
+                settingsPanel.transform, "DiffLabel", "Độ khó", LobbyUiBuilder.FontCaption,
                 LobbyUiBuilder.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(diffHeader.rectTransform, 16f, -98f, 260f, 18f);
+            LobbyUiBuilder.PlaceTopLeft(diffHeader.rectTransform, 20f, -108f, 240f, 22f);
 
             _diffBtnImgs.Clear();
             _diffBtnLabels.Clear();
-            AddDifficultyButton(settingsPanel.transform, 16f, -118f, 168f, 38f, DifficultyLevel.Easy, "DỄ (EASY)");
-            AddDifficultyButton(settingsPanel.transform, 194f, -118f, 168f, 38f, DifficultyLevel.Normal, "VỪA (NORMAL)");
-            AddDifficultyButton(settingsPanel.transform, 372f, -118f, 168f, 38f, DifficultyLevel.Hard, "KHÓ (HARD)");
+            AddDifficultyButton(settingsPanel.transform, 20f, -136f, 162f, 44f, DifficultyLevel.Easy, "Dễ");
+            AddDifficultyButton(settingsPanel.transform, 193f, -136f, 162f, 44f, DifficultyLevel.Normal, "Vừa");
+            AddDifficultyButton(settingsPanel.transform, 366f, -136f, 162f, 44f, DifficultyLevel.Hard, "Khó");
 
             _lapSectionHeader = LobbyUiBuilder.CreateTmpText(
-                settingsPanel.transform, "LapLabel", "SỐ VÒNG ĐUA (LAPS)", 11f,
+                settingsPanel.transform, "LapLabel", "Số vòng", LobbyUiBuilder.FontCaption,
                 LobbyUiBuilder.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(_lapSectionHeader.rectTransform, 16f, -162f, 320f, 18f);
+            LobbyUiBuilder.PlaceTopLeft(_lapSectionHeader.rectTransform, 20f, -198f, 240f, 22f);
 
             _lapButtonsRow = new GameObject("LapButtonsRow");
             _lapButtonsRow.transform.SetParent(settingsPanel.transform, false);
             RectTransform lapRowRt = _lapButtonsRow.AddComponent<RectTransform>();
-            LobbyUiBuilder.PlaceTopLeft(lapRowRt, 16f, -182f, 524f, 40f);
+            LobbyUiBuilder.PlaceTopLeft(lapRowRt, 20f, -226f, 508f, 44f);
 
             _lapBtnImgs.Clear();
             _lapBtnLabels.Clear();
@@ -1685,82 +1718,82 @@ namespace RacingGame
             {
                 int laps = LapChoices[i];
                 Button btn = LobbyUiBuilder.CreateCyberButton(
-                    _lapButtonsRow.transform, $"LapBtn_{laps}", $"{laps} VÒNG",
-                    LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, 13f, null, customTmpFont);
-                LobbyUiBuilder.PlaceTopLeft(btn.GetComponent<RectTransform>(), i * 133f, 0f, 125f, 40f);
+                    _lapButtonsRow.transform, $"LapBtn_{laps}", $"{laps} vòng",
+                    LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, LobbyUiBuilder.FontBody, null, customTmpFont);
+                LobbyUiBuilder.PlaceTopLeft(btn.GetComponent<RectTransform>(), i * 130f, 0f, 118f, 44f);
                 _lapBtnImgs[laps] = btn.GetComponent<Image>();
                 _lapBtnLabels[laps] = LobbyUiBuilder.GetPrimaryLabel(btn);
                 btn.onClick.AddListener(() => SelectLapsFromLobby(laps));
             }
 
             Image survivalBadgeBg = LobbyUiBuilder.CreateCyberPanel(
-                settingsPanel.transform, "SurvivalModeBadge", new Color(0.24f, 0.08f, 0.12f, 0.98f), LobbyUiBuilder.DangerRed);
+                settingsPanel.transform, "SurvivalModeBadge", new Color(0.24f, 0.09f, 0.11f, 0.98f), LobbyUiBuilder.DangerRed);
             _survivalModeBadge = survivalBadgeBg.gameObject;
-            LobbyUiBuilder.PlaceTopLeft(survivalBadgeBg.rectTransform, 16f, -182f, 524f, 40f);
+            LobbyUiBuilder.PlaceTopLeft(survivalBadgeBg.rectTransform, 20f, -226f, 508f, 44f);
             _survivalModeBadgeText = LobbyUiBuilder.CreateTmpText(
-                survivalBadgeBg.transform, "SurvivalBadgeText", "CHẾ ĐỘ SINH TỒN (∞)", 14f,
+                survivalBadgeBg.transform, "SurvivalBadgeText", "CHẾ ĐỘ SINH TỒN (∞)", LobbyUiBuilder.FontBody,
                 LobbyUiBuilder.SafetyAmber, TextAlignmentOptions.Center, FontStyles.Bold, customTmpFont);
             LobbyUiBuilder.StretchFill(_survivalModeBadgeText.rectTransform, 10f, 2f);
             _survivalModeBadge.SetActive(false);
 
             _lobbyFeedbackText = LobbyUiBuilder.CreateTmpText(
-                settingsPanel.transform, "LobbyFeedback", "", 11.5f, LobbyUiBuilder.SafetyAmber,
-                TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont, wrap: true);
-            LobbyUiBuilder.PlaceTopLeft(_lobbyFeedbackText.rectTransform, 16f, -230f, 524f, 34f);
+                settingsPanel.transform, "LobbyFeedback", "", LobbyUiBuilder.FontCaption, LobbyUiBuilder.SafetyAmber,
+                TextAlignmentOptions.MidlineLeft, FontStyles.Normal, customTmpFont, wrap: true);
+            LobbyUiBuilder.PlaceTopLeft(_lobbyFeedbackText.rectTransform, 20f, -284f, 508f, 42f);
             _lobbyFeedbackText.gameObject.SetActive(false);
 
-            // 4. Right Column: Active Equipped Bike Showcase (top) + Map Carousel (bottom)
-            BuildRightActiveBikeCard();
-            BuildRightMapCarouselCard();
+            // 4. Right Column: Active Bike Showcase + Track Selector
+            BuildRightActiveBikeCard(safeContent);
+            BuildRightMapCarouselCard(safeContent);
 
-            // 5. Bottom Keyboard Hints Strip (32px)
+            // 5. Bottom Controls Strip (36px)
             Image bottomBar = LobbyUiBuilder.CreateCyberPanel(
                 _menuPanel.transform, "BottomControlsBar", LobbyUiBuilder.SurfaceLowest);
-            LobbyUiBuilder.PlaceBottomStretch(bottomBar.rectTransform, 32f);
+            LobbyUiBuilder.PlaceBottomStretch(bottomBar.rectTransform, 36f);
 
             TMP_Text controlsHint = LobbyUiBuilder.CreateTmpText(
                 bottomBar.transform, "ControlsHint",
-                "THAO TÁC:   [W / ↑] TĂNG GA   •   [S / ↓] PHANH   •   [A / D] LÁI XE   •   [SPACE] ĐẠP ĐỐI THỦ   •   [M] ÂM THANH   •   [ESC] TẠM DỪNG",
-                11f, LobbyUiBuilder.TextMuted, TextAlignmentOptions.Center, FontStyles.Bold, customTmpFont);
+                "W/↑ Ga  •  S/↓ Phanh  •  A/D Lái  •  Phím Cách: Đá  •  M: Âm thanh  •  Esc: Tạm dừng",
+                LobbyUiBuilder.FontCaption, LobbyUiBuilder.TextMuted, TextAlignmentOptions.Center, FontStyles.Normal, customTmpFont);
             LobbyUiBuilder.StretchFill(controlsHint.rectTransform, 16f, 2f);
         }
 
-        private void BuildRightActiveBikeCard()
+        private void BuildRightActiveBikeCard(Transform container)
         {
             Image card = LobbyUiBuilder.CreateCyberPanel(
-                _menuPanel.transform, "ActiveBikeCard", LobbyUiBuilder.SurfaceContainer, LobbyUiBuilder.ElectricCyan);
-            LobbyUiBuilder.PlaceTopLeft(card.rectTransform, 612f, -72f, 636f, 266f);
+                container, "ActiveBikeCard", LobbyUiBuilder.SurfaceLow);
+            LobbyUiBuilder.PlaceTopLeft(card.rectTransform, 612f, -80f, 632f, 258f);
 
             TMP_Text badge = LobbyUiBuilder.CreateTmpText(
-                card.transform, "EquippedHeader", "● XẾ CHIẾN ĐANG TRANG BỊ", 11f, LobbyUiBuilder.ElectricCyan,
+                card.transform, "EquippedHeader", "Xe đang chọn", LobbyUiBuilder.FontCaption, LobbyUiBuilder.TextMuted,
                 TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(badge.rectTransform, 16f, -12f, 260f, 20f);
+            LobbyUiBuilder.PlaceTopLeft(badge.rectTransform, 20f, -14f, 220f, 22f);
 
             Button swapSkinBtn = LobbyUiBuilder.CreateCyberButton(
-                card.transform, "QuickChangeSkinBtn", "ĐỔI SKIN ⇄",
-                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, 12f, null, customTmpFont);
-            LobbyUiBuilder.PlaceTopRight(swapSkinBtn.GetComponent<RectTransform>(), -16f, -10f, 130f, 30f);
+                card.transform, "QuickChangeSkinBtn", "Đổi xe",
+                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, LobbyUiBuilder.FontCaption, null, customTmpFont);
+            LobbyUiBuilder.PlaceTopRight(swapSkinBtn.GetComponent<RectTransform>(), -20f, -14f, 112f, 38f);
             swapSkinBtn.onClick.AddListener(OpenSkinSelector);
 
             _selectedSkinStatusText = LobbyUiBuilder.CreateTmpText(
-                card.transform, "ActiveSkinName", "XANH SM", 24f, LobbyUiBuilder.ElectricCyan,
+                card.transform, "ActiveSkinName", "Xanh Điện", 22f, LobbyUiBuilder.TextPrimary,
                 TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(_selectedSkinStatusText.rectTransform, 16f, -38f, 440f, 30f);
+            LobbyUiBuilder.PlaceTopLeft(_selectedSkinStatusText.rectTransform, 20f, -38f, 440f, 30f);
 
             _activeBikeTaglineText = LobbyUiBuilder.CreateTmpText(
-                card.transform, "ActiveSkinTagline", "THUẦN ĐIỆN XANH CYAN", 12f, LobbyUiBuilder.TextMuted,
+                card.transform, "ActiveSkinTagline", "Thuần điện xanh ngọc", LobbyUiBuilder.FontCaption, LobbyUiBuilder.TextMuted,
                 TextAlignmentOptions.MidlineLeft, FontStyles.Normal, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(_activeBikeTaglineText.rectTransform, 16f, -68f, 440f, 20f);
+            LobbyUiBuilder.PlaceTopLeft(_activeBikeTaglineText.rectTransform, 20f, -68f, 440f, 22f);
 
             Image previewFrame = LobbyUiBuilder.CreateCyberPanel(card.transform, "ActivePreviewStage", LobbyUiBuilder.SurfaceLowest);
-            LobbyUiBuilder.PlaceTopLeft(previewFrame.rectTransform, 16f, -94f, 604f, 158f);
+            LobbyUiBuilder.PlaceTopLeft(previewFrame.rectTransform, 20f, -98f, 592f, 146f);
 
             GameObject previewImgObj = new GameObject("ActiveBikePreviewImg");
             previewImgObj.transform.SetParent(previewFrame.transform, false);
             _activeBikePreviewImage = previewImgObj.AddComponent<Image>();
             _activeBikePreviewImage.preserveAspect = true;
             _activeBikePreviewImage.raycastTarget = false;
-            LobbyUiBuilder.StretchFill(_activeBikePreviewImage.rectTransform, 3f, 3f);
+            LobbyUiBuilder.StretchFill(_activeBikePreviewImage.rectTransform, 6f, 6f);
 
             GameObject accentBarObj = new GameObject("ActiveBikeAccent");
             accentBarObj.transform.SetParent(previewFrame.transform, false);
@@ -1770,34 +1803,34 @@ namespace RacingGame
             LobbyUiBuilder.PlaceBottomStretch(_activeBikeAccentBar.rectTransform, 4f);
         }
 
-        private void BuildRightMapCarouselCard()
+        private void BuildRightMapCarouselCard(Transform container)
         {
             Image mapBox = LobbyUiBuilder.CreateCyberPanel(
-                _menuPanel.transform, "MapSelectorBox", LobbyUiBuilder.SurfaceContainer);
-            LobbyUiBuilder.PlaceTopLeft(mapBox.rectTransform, 612f, -350f, 636f, 272f);
+                container, "MapSelectorBox", LobbyUiBuilder.SurfaceLow);
+            LobbyUiBuilder.PlaceTopLeft(mapBox.rectTransform, 612f, -356f, 632f, 306f);
 
             GameObject stripObj = new GameObject("MapAccentStrip");
             stripObj.transform.SetParent(mapBox.transform, false);
             _mapAccentStrip = stripObj.AddComponent<Image>();
             _mapAccentStrip.raycastTarget = false;
             _mapAccentStrip.color = LobbyUiBuilder.ElectricCyan;
-            LobbyUiBuilder.PlaceTopLeft(_mapAccentStrip.rectTransform, 2f, -2f, 632f, 4f);
+            LobbyUiBuilder.PlaceTopLeft(_mapAccentStrip.rectTransform, 8f, -2f, 616f, 3f);
 
             TMP_Text header = LobbyUiBuilder.CreateTmpText(
-                mapBox.transform, "MapBoxHeader", "BẢN ĐỒ THI ĐẤU (TRACK SELECT)", 11f, LobbyUiBuilder.SafetyAmber,
+                mapBox.transform, "MapBoxHeader", "Đường đua", LobbyUiBuilder.FontCaption, LobbyUiBuilder.TextMuted,
                 TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(header.rectTransform, 16f, -12f, 300f, 20f);
+            LobbyUiBuilder.PlaceTopLeft(header.rectTransform, 20f, -14f, 220f, 24f);
 
             _mapStatusBadgeBg = LobbyUiBuilder.CreateCyberPanel(mapBox.transform, "MapStatusBadge", LobbyUiBuilder.ElectricCyan);
-            LobbyUiBuilder.PlaceTopRight(_mapStatusBadgeBg.rectTransform, -16f, -10f, 136f, 22f);
+            LobbyUiBuilder.PlaceTopRight(_mapStatusBadgeBg.rectTransform, -20f, -12f, 152f, 28f);
             _mapStatusBadgeText = LobbyUiBuilder.CreateTmpText(
-                _mapStatusBadgeBg.transform, "BadgeTxt", "ĐÃ CHỌN", 10f, LobbyUiBuilder.OnCyan,
+                _mapStatusBadgeBg.transform, "BadgeTxt", "Đang chọn", LobbyUiBuilder.FontCaption, LobbyUiBuilder.OnCyan,
                 TextAlignmentOptions.Center, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.StretchFill(_mapStatusBadgeText.rectTransform, 4f, 1f);
+            LobbyUiBuilder.StretchFill(_mapStatusBadgeText.rectTransform, 6f, 1f);
 
-            // Banner stage with dark scrim for map title/meta
+            // Banner stage with dark scrim for readable map info
             Image bannerStage = LobbyUiBuilder.CreateCyberPanel(mapBox.transform, "MapBannerStage", LobbyUiBuilder.SurfaceLowest);
-            LobbyUiBuilder.PlaceTopLeft(bannerStage.rectTransform, 12f, -38f, 612f, 146f);
+            LobbyUiBuilder.PlaceTopLeft(bannerStage.rectTransform, 20f, -48f, 592f, 186f);
 
             GameObject bannerImgObj = new GameObject("MapBannerImg");
             bannerImgObj.transform.SetParent(bannerStage.transform, false);
@@ -1809,55 +1842,51 @@ namespace RacingGame
             GameObject bannerScrimObj = new GameObject("MapBannerScrim");
             bannerScrimObj.transform.SetParent(bannerStage.transform, false);
             Image bannerScrim = bannerScrimObj.AddComponent<Image>();
-            bannerScrim.sprite = LobbyUiBuilder.GetSoftDarkScrimSprite();
-            bannerScrim.color = new Color(1f, 1f, 1f, 0.88f);
+            bannerScrim.color = new Color(0.031f, 0.047f, 0.082f, 0.72f);
             bannerScrim.raycastTarget = false;
             LobbyUiBuilder.StretchFill(bannerScrim.rectTransform, 2f, 2f);
 
             Button prevMapBtn = LobbyUiBuilder.CreateCyberButton(
                 bannerStage.transform, "PrevMapBtn", "◀", LobbyUiBuilder.SurfaceLowest, Color.white, 18f, null, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(prevMapBtn.GetComponent<RectTransform>(), 8f, -44f, 38f, 58f);
+            LobbyUiBuilder.PlaceTopLeft(prevMapBtn.GetComponent<RectTransform>(), 10f, -64f, 42f, 56f);
             prevMapBtn.onClick.AddListener(() => StepMapFromLobby(-1));
 
             Button nextMapBtn = LobbyUiBuilder.CreateCyberButton(
-                bannerStage.transform, "NextMapBtn", "▶", LobbyUiBuilder.SurfaceLowest, Color.white, 18f, null, customTmpFont);
-            LobbyUiBuilder.PlaceTopRight(nextMapBtn.GetComponent<RectTransform>(), -8f, -44f, 38f, 58f);
+                bannerStage.transform, "NextMapBtn", "►", LobbyUiBuilder.SurfaceLowest, Color.white, 18f, null, customTmpFont);
+            LobbyUiBuilder.PlaceTopRight(nextMapBtn.GetComponent<RectTransform>(), -10f, -64f, 42f, 56f);
             nextMapBtn.onClick.AddListener(() => StepMapFromLobby(1));
 
             _mapNameText = LobbyUiBuilder.CreateTmpText(
-                bannerStage.transform, "MapNameText", "MAP 01/04: PHỐ SÁNG BAN MAI", 20f, Color.white,
+                bannerStage.transform, "MapNameText", "1/4 • Phố Sáng Ban Mai", 21f, LobbyUiBuilder.TextPrimary,
                 TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(_mapNameText.rectTransform, 54f, -18f, 504f, 28f);
+            LobbyUiBuilder.ApplyHudTextShadow(_mapNameText);
+            LobbyUiBuilder.PlaceTopLeft(_mapNameText.rectTransform, 64f, -18f, 464f, 30f);
 
             _mapMetaText = LobbyUiBuilder.CreateTmpText(
-                bannerStage.transform, "MapMetaText", "4 LÀN (16m)  •  ★★☆☆☆  •  x1.0  •  --:--.--", 11f, LobbyUiBuilder.SafetyAmber,
+                bannerStage.transform, "MapMetaText", "4 làn  •  ★★☆☆☆  •  Thưởng ×1.0", LobbyUiBuilder.FontCaption, LobbyUiBuilder.SafetyAmber,
                 TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(_mapMetaText.rectTransform, 54f, -48f, 504f, 20f);
+            LobbyUiBuilder.ApplyHudTextShadow(_mapMetaText);
+            LobbyUiBuilder.PlaceTopLeft(_mapMetaText.rectTransform, 64f, -54f, 464f, 24f);
 
             _mapDescText = LobbyUiBuilder.CreateTmpText(
-                bannerStage.transform, "MapDescText", "Đường phố 4 làn cổ điển với khúc cua vừa phải.", 12f, LobbyUiBuilder.TextMuted,
+                bannerStage.transform, "MapDescText", "Đường phố 4 làn thoáng rộng, dễ làm quen.", LobbyUiBuilder.FontCaption, new Color(0.85f, 0.90f, 0.96f, 1f),
                 TextAlignmentOptions.TopLeft, FontStyles.Normal, customTmpFont, wrap: true);
-            LobbyUiBuilder.PlaceTopLeft(_mapDescText.rectTransform, 54f, -72f, 376f, 60f);
+            LobbyUiBuilder.PlaceTopLeft(_mapDescText.rectTransform, 64f, -86f, 300f, 84f);
 
             _mapActionButton = LobbyUiBuilder.CreateCyberButton(
-                bannerStage.transform, "MapActionBtn", "✓ ĐANG CHỌN",
-                LobbyUiBuilder.ElectricCyan, LobbyUiBuilder.OnCyan, 13f, null, customTmpFont);
-            LobbyUiBuilder.PlaceTopRight(_mapActionButton.GetComponent<RectTransform>(), -54f, -90f, 136f, 44f);
+                bannerStage.transform, "MapActionBtn", "✓ Đang chọn",
+                LobbyUiBuilder.ElectricCyan, LobbyUiBuilder.OnCyan, LobbyUiBuilder.FontCaption, null, customTmpFont);
+            LobbyUiBuilder.PlaceTopRight(_mapActionButton.GetComponent<RectTransform>(), -64f, -124f, 152f, 44f);
             _mapActionBtnImg = _mapActionButton.GetComponent<Image>();
             _mapActionBtnLabel = LobbyUiBuilder.GetPrimaryLabel(_mapActionButton);
             _mapActionButton.onClick.AddListener(OnMapActionButtonClicked);
 
-            // Map quick tabs row
+            // Track quick-select tabs row
             GameObject tabsObj = new GameObject("MapTabsRow");
             tabsObj.transform.SetParent(mapBox.transform, false);
             _mapTabsContainer = tabsObj.AddComponent<RectTransform>();
-            LobbyUiBuilder.PlaceTopLeft(_mapTabsContainer, 12f, -196f, 612f, 30f);
+            LobbyUiBuilder.PlaceTopLeft(_mapTabsContainer, 20f, -248f, 592f, 40f);
             _mapTabs.Clear();
-
-            TMP_Text tabsHint = LobbyUiBuilder.CreateTmpText(
-                mapBox.transform, "TabsHint", "Chọn nhanh 4 cung đường đua Việt Nam • Bấm ◀ ▶ để xem trước nền đường",
-                10f, LobbyUiBuilder.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Normal, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(tabsHint.rectTransform, 14f, -236f, 608f, 22f);
         }
 
         private void BuildSkinSelectorPanel()
@@ -1868,58 +1897,59 @@ namespace RacingGame
             LobbyUiBuilder.StretchFill(rootRt);
 
             Image modalBackdrop = _skinSelectorPanel.AddComponent<Image>();
-            modalBackdrop.color = new Color(0.03f, 0.04f, 0.06f, 0.96f);
+            modalBackdrop.color = new Color(0.043f, 0.059f, 0.090f, 0.98f);
 
-            // Header bar
             Image headerBar = LobbyUiBuilder.CreateCyberPanel(
-                _skinSelectorPanel.transform, "SkinModalHeader", LobbyUiBuilder.SurfaceLowest, LobbyUiBuilder.ElectricCyan);
-            LobbyUiBuilder.PlaceTop(headerBar.rectTransform, 0f, 1280f, 60f);
+                _skinSelectorPanel.transform, "SkinModalHeader", LobbyUiBuilder.SurfaceLowest);
+            LobbyUiBuilder.PlaceTop(headerBar.rectTransform, 0f, 1280f, 64f);
             headerBar.rectTransform.anchorMin = new Vector2(0f, 1f);
             headerBar.rectTransform.anchorMax = new Vector2(1f, 1f);
-            headerBar.rectTransform.sizeDelta = new Vector2(0f, 60f);
+            headerBar.rectTransform.sizeDelta = new Vector2(0f, 64f);
 
-            TMP_Text headerTitle = LobbyUiBuilder.CreateTmpText(
-                headerBar.transform, "SkinModalTitle", "CHỌN CHIẾN MÃ & TRANG PHỤC SHIPPER", 22f, Color.white,
-                TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(headerTitle.rectTransform, 32f, -12f, 680f, 36f);
-
-            Image walletPill = LobbyUiBuilder.CreateCyberPanel(headerBar.transform, "SkinWalletPill", LobbyUiBuilder.SurfaceHigh);
-            LobbyUiBuilder.PlaceTopRight(walletPill.rectTransform, -196f, -12f, 160f, 36f);
-            _skinModalWalletText = LobbyUiBuilder.CreateTmpText(
-                walletPill.transform, "WalletTxt", "0 XU", 13f, LobbyUiBuilder.SafetyAmber,
-                TextAlignmentOptions.Center, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.StretchFill(_skinModalWalletText.rectTransform, 6f, 2f);
+            RectTransform headerInner = LobbyUiBuilder.CreateHeaderInnerContainer(headerBar.transform, "SkinHeaderInner", 1280f, 64f);
 
             Button backBtn = LobbyUiBuilder.CreateCyberButton(
-                headerBar.transform, "SkinBackBtn", "[ESC] QUAY LẠI",
-                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, 13f, null, customTmpFont);
-            LobbyUiBuilder.PlaceTopRight(backBtn.GetComponent<RectTransform>(), -24f, -12f, 156f, 36f);
+                headerInner, "SkinBackBtn", "← Quay lại",
+                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, LobbyUiBuilder.FontBody, null, customTmpFont);
+            LobbyUiBuilder.PlaceTopLeft(backBtn.GetComponent<RectTransform>(), 32f, -11f, 156f, 42f);
             backBtn.onClick.AddListener(CloseSkinSelector);
 
-            // Left Featured Bike Stage (x=32, y=-80, w=500, h=600)
+            TMP_Text headerTitle = LobbyUiBuilder.CreateTmpText(
+                headerInner, "SkinModalTitle", "Chọn xe giao hàng", LobbyUiBuilder.FontModalTitle, LobbyUiBuilder.TextPrimary,
+                TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
+            LobbyUiBuilder.PlaceTopLeft(headerTitle.rectTransform, 212f, -12f, 520f, 40f);
+
+            Image walletPill = LobbyUiBuilder.CreateCyberPanel(headerInner, "SkinWalletPill", LobbyUiBuilder.SurfaceContainer);
+            LobbyUiBuilder.PlaceTopRight(walletPill.rectTransform, -32f, -11f, 180f, 42f);
+            _skinModalWalletText = LobbyUiBuilder.CreateWalletContent(
+                walletPill, "WalletTxt", "0 xu", LobbyUiBuilder.FontBody, customTmpFont);
+
+            RectTransform skinSafeContent = LobbyUiBuilder.CreateCenteredSafeFrame(_skinSelectorPanel.transform, "SkinSafeContent", 1280f, 720f);
+
+            // Left Featured Bike Stage
             Image stagePanel = LobbyUiBuilder.CreateCyberPanel(
-                _skinSelectorPanel.transform, "SkinFeaturedStage", LobbyUiBuilder.SurfaceLow);
-            LobbyUiBuilder.PlaceTopLeft(stagePanel.rectTransform, 32f, -80f, 500f, 600f);
+                skinSafeContent, "SkinFeaturedStage", LobbyUiBuilder.SurfaceLow);
+            LobbyUiBuilder.PlaceTopLeft(stagePanel.rectTransform, 32f, -84f, 496f, 604f);
 
             _skinModalBrandTitle = LobbyUiBuilder.CreateTmpText(
-                stagePanel.transform, "StageBrandTitle", "XANH SM", 30f, LobbyUiBuilder.ElectricCyan,
+                stagePanel.transform, "StageBrandTitle", "Xanh Điện", LobbyUiBuilder.FontModalTitle, LobbyUiBuilder.TextPrimary,
                 TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(_skinModalBrandTitle.rectTransform, 24f, -20f, 452f, 38f);
+            LobbyUiBuilder.PlaceTopLeft(_skinModalBrandTitle.rectTransform, 24f, -22f, 448f, 36f);
 
             _skinModalBrandTagline = LobbyUiBuilder.CreateTmpText(
-                stagePanel.transform, "StageBrandTagline", "Thuần điện Xanh Cyan", 14f, LobbyUiBuilder.TextMuted,
+                stagePanel.transform, "StageBrandTagline", "Thuần điện xanh ngọc", LobbyUiBuilder.FontBody, LobbyUiBuilder.TextMuted,
                 TextAlignmentOptions.MidlineLeft, FontStyles.Normal, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(_skinModalBrandTagline.rectTransform, 24f, -60f, 452f, 24f);
+            LobbyUiBuilder.PlaceTopLeft(_skinModalBrandTagline.rectTransform, 24f, -64f, 448f, 26f);
 
             Image previewBox = LobbyUiBuilder.CreateCyberPanel(stagePanel.transform, "StagePreviewBox", LobbyUiBuilder.SurfaceLowest);
-            LobbyUiBuilder.PlaceTopLeft(previewBox.rectTransform, 24f, -98f, 452f, 360f);
+            LobbyUiBuilder.PlaceTopLeft(previewBox.rectTransform, 24f, -104f, 448f, 364f);
 
             GameObject stageImgObj = new GameObject("StagePreviewImg");
             stageImgObj.transform.SetParent(previewBox.transform, false);
             _skinModalPreviewImage = stageImgObj.AddComponent<Image>();
             _skinModalPreviewImage.preserveAspect = true;
             _skinModalPreviewImage.raycastTarget = false;
-            LobbyUiBuilder.StretchFill(_skinModalPreviewImage.rectTransform, 4f, 4f);
+            LobbyUiBuilder.StretchFill(_skinModalPreviewImage.rectTransform, 8f, 8f);
 
             GameObject stageAccent = new GameObject("StageAccent");
             stageAccent.transform.SetParent(previewBox.transform, false);
@@ -1930,30 +1960,30 @@ namespace RacingGame
 
             TMP_Text stageHint = LobbyUiBuilder.CreateTmpText(
                 stagePanel.transform, "StageHint",
-                "Đổi màu xe & đồng phục trực tiếp trên đường đua • Tự động lưu lựa chọn",
-                12f, LobbyUiBuilder.TextMuted, TextAlignmentOptions.Center, FontStyles.Normal, customTmpFont, wrap: true);
-            LobbyUiBuilder.PlaceTopLeft(stageHint.rectTransform, 24f, -474f, 452f, 40f);
+                "Lựa chọn được lưu tự động",
+                LobbyUiBuilder.FontCaption, LobbyUiBuilder.TextMuted, TextAlignmentOptions.Center, FontStyles.Normal, customTmpFont);
+            LobbyUiBuilder.PlaceTopLeft(stageHint.rectTransform, 24f, -486f, 448f, 26f);
 
             Button confirmBtn = LobbyUiBuilder.CreateCyberButton(
-                stagePanel.transform, "ConfirmSkinBtn", "✓ XÁC NHẬN & QUAY LẠI",
-                LobbyUiBuilder.ElectricCyan, LobbyUiBuilder.OnCyan, 16f, null, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(confirmBtn.GetComponent<RectTransform>(), 24f, -526f, 452f, 52f);
+                stagePanel.transform, "ConfirmSkinBtn", "✓ Xác nhận",
+                LobbyUiBuilder.ElectricCyan, LobbyUiBuilder.OnCyan, LobbyUiBuilder.FontHeading, null, customTmpFont);
+            LobbyUiBuilder.PlaceTopLeft(confirmBtn.GetComponent<RectTransform>(), 24f, -528f, 448f, 52f);
             confirmBtn.onClick.AddListener(CloseSkinSelector);
 
-            // Right Fleet List (4 Brand Cards: x=556, y=-80, w=692)
+            // Right Fleet List (4 Bike Cards)
             _skinCards.Clear();
-            const float cardW = 692f;
+            const float cardW = 696f;
             const float cardH = 138f;
-            const float cardGap = 16f;
+            const float cardGap = 17f;
 
             for (int i = 0; i < AllBrandOrder.Length; i++)
             {
                 DriverBrandSkin brand = AllBrandOrder[i];
-                float cardY = -80f - i * (cardH + cardGap);
+                float cardY = -84f - i * (cardH + cardGap);
                 SkinCardWidgets card = LobbyUiBuilder.CreateSkinCard(
-                    _skinSelectorPanel.transform,
+                    skinSafeContent,
                     brand,
-                    556f,
+                    552f,
                     cardY,
                     cardW,
                     cardH,
@@ -1973,7 +2003,7 @@ namespace RacingGame
                 if (!_gameManager.LoadMidRaceState())
                 {
                     SetLobbyFeedback("Không tìm thấy dữ liệu ván đua hợp lệ!", LobbyUiBuilder.DangerRed);
-                    RefreshMenuDynamic();
+                    RefreshMenuDynamic(force: true);
                 }
                 return;
             }
@@ -2011,7 +2041,7 @@ namespace RacingGame
             else
             {
                 _confirmResetPending = true;
-                RefreshMenuDynamic();
+                RefreshMenuDynamic(force: true);
             }
         }
 
@@ -2019,7 +2049,7 @@ namespace RacingGame
         {
             Button btn = LobbyUiBuilder.CreateCyberButton(
                 parent, $"Diff_{level}", label,
-                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, 12f, null, customTmpFont);
+                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, LobbyUiBuilder.FontBody, null, customTmpFont);
             LobbyUiBuilder.PlaceTopLeft(btn.GetComponent<RectTransform>(), x, y, w, h);
             _diffBtnImgs[level] = btn.GetComponent<Image>();
             _diffBtnLabels[level] = LobbyUiBuilder.GetPrimaryLabel(btn);

@@ -22,8 +22,8 @@ namespace RacingGame
     {
         [Header("Định danh thương hiệu")]
         [SerializeField] private DriverBrandSkin skinId = DriverBrandSkin.XanhSM;
-        [SerializeField] private string displayName = "Xanh SM";
-        [SerializeField] private string tagline = "Thuần điện Xanh Cyan";
+        [SerializeField] private string displayName = "Xanh Điện";
+        [SerializeField] private string tagline = "Thuần điện xanh ngọc";
 
         [Header("Bảng màu chủ đạo (Áo khoác / Thân xe / Mũ bảo hiểm)")]
         [SerializeField] private Color primaryColor = new Color(0.00f, 0.72f, 0.71f);
@@ -170,9 +170,9 @@ namespace RacingGame
                 case DriverBrandSkin.XanhSM:
                     data.ConfigureValues(
                         DriverBrandSkin.XanhSM,
-                        "Xanh SM",
-                        "Thuần điện Xanh Cyan",
-                        primary: new Color(0.00f, 0.72f, 0.71f),   // #00B8B5 Cyan đặc trưng
+                        "Xanh Điện",
+                        "Thuần điện xanh ngọc",
+                        primary: new Color(0.00f, 0.72f, 0.71f),   // #00B8B5 Xanh ngọc đặc trưng
                         secondary: new Color(0.90f, 0.99f, 0.99f), // Trắng xanh sáng
                         helmet: new Color(0.00f, 0.62f, 0.64f));
                     break;
@@ -180,9 +180,9 @@ namespace RacingGame
                 case DriverBrandSkin.ShopeeFood:
                     data.ConfigureValues(
                         DriverBrandSkin.ShopeeFood,
-                        "Shopee Food",
+                        "Giao Nhanh Cam",
                         "Chiến thần đơn cam",
-                        primary: new Color(0.93f, 0.30f, 0.18f),   // #EE4D2D Cam đỏ ShopeeFood
+                        primary: new Color(0.93f, 0.30f, 0.18f),   // #EE4D2D Cam đỏ
                         secondary: new Color(1.00f, 0.93f, 0.88f), // Trắng kem cam
                         helmet: new Color(0.93f, 0.30f, 0.18f));
                     break;
@@ -190,9 +190,9 @@ namespace RacingGame
                 case DriverBrandSkin.Grab:
                     data.ConfigureValues(
                         DriverBrandSkin.Grab,
-                        "Grab",
+                        "Tốc Hành Xanh",
                         "Tia chớp xanh lá",
-                        primary: new Color(0.00f, 0.69f, 0.31f),   // #00B14F Xanh lá Grab
+                        primary: new Color(0.00f, 0.69f, 0.31f),   // #00B14F Xanh lá
                         secondary: new Color(0.90f, 0.98f, 0.92f), // Trắng xanh lá
                         helmet: new Color(0.00f, 0.58f, 0.25f));
                     break;
@@ -200,10 +200,10 @@ namespace RacingGame
                 case DriverBrandSkin.Ahamove:
                     data.ConfigureValues(
                         DriverBrandSkin.Ahamove,
-                        "Ahamove",
-                        "Biệt đội siêu tốc",
-                        primary: new Color(0.96f, 0.50f, 0.13f),   // #F57E20 Cam Ahamove
-                        secondary: new Color(0.11f, 0.21f, 0.36f), // #1B365D Xanh Navy Ahamove
+                        "Siêu Tốc Đêm",
+                        "Biệt đội giao thần tốc",
+                        primary: new Color(0.96f, 0.50f, 0.13f),   // #F57E20 Cam đậm
+                        secondary: new Color(0.11f, 0.21f, 0.36f), // #1B365D Xanh than
                         helmet: new Color(0.11f, 0.21f, 0.36f));
                     break;
             }
