@@ -104,6 +104,16 @@ namespace RacingGame
             return TryResolveKickHitStatic(attacker, allCars, forwardReach, lateralReach, lateralImpulse, out hitPos);
         }
 
+        private static bool CanAttackTarget(Car attacker, Car target)
+        {
+            if (attacker == null || target == null || target == attacker) return false;
+            if (attacker.Driver is PoliceRacerDriver)
+            {
+                return target.IsPlayer && !(target.Driver is PoliceRacerDriver) && !(target.Driver is AIRacerDriver);
+            }
+            return true;
+        }
+
         public static int FindBestKickDirectionStatic(
             Car attacker,
             IReadOnlyList<Car> allCars,
@@ -125,7 +135,7 @@ namespace RacingGame
             for (int i = 0; i < allCars.Count; i++)
             {
                 Car target = allCars[i];
-                if (target == null || target == attacker) continue;
+                if (!CanAttackTarget(attacker, target)) continue;
 
                 Vector2 rel = target.Physics.Position - attacker.Physics.Position;
                 float localFwd = Vector2.Dot(rel, fwd);
@@ -172,7 +182,7 @@ namespace RacingGame
             for (int j = 0; j < allCars.Count; j++)
             {
                 Car target = allCars[j];
-                if (target == null || target == attacker) continue;
+                if (!CanAttackTarget(attacker, target)) continue;
 
                 Vector2 rel = target.Physics.Position - attacker.Physics.Position;
                 float localFwd = Vector2.Dot(rel, fwd);

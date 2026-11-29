@@ -9,11 +9,14 @@ namespace RacingGame
     public struct PursuitResult
     {
         public bool IsBusted;
+        public bool IsDefeatedByKicks;
         public float DistanceSurvivedMeters;
         public float SurvivalTimeSeconds;
         public int MaxWantedLevel;
         public int FinalWantedLevel;
         public int PoliceKicksCount;
+        public int PoliceHitsTaken;
+        public int MaxPoliceHitsAllowed;
         public int RewardMoney;
     }
 
@@ -35,6 +38,7 @@ namespace RacingGame
         public const float DefaultDistanceRewardPerMeter = 0.25f;
         public const int DefaultWantedStarBonus = 150;
         public const int DefaultPoliceKickBonus = 75;
+        public const int DefaultMaxPoliceHitsTaken = 3;
 
         private GameManager _gm;
         private WaypointTrack _track;
@@ -59,6 +63,9 @@ namespace RacingGame
         public float DistanceSurvivedMeters { get; private set; }
         public float SurvivalTimeSeconds { get; private set; }
         public int PoliceKicksCount { get; private set; }
+        public int PoliceHitsTaken { get; private set; }
+        public int MaxPoliceHitsAllowed { get; private set; } = DefaultMaxPoliceHitsTaken;
+        public bool IsDefeatedByPoliceKicks { get; private set; }
         public float BonusWantedMeters { get; private set; }
         public float EffectiveWantedDistance => DistanceSurvivedMeters + BonusWantedMeters;
         public int WantedLevel { get; private set; } = 1;
@@ -71,6 +78,7 @@ namespace RacingGame
 
         public event Action<int> WantedLevelChanged;
         public event Action<float> BustProgressChanged;
+        public event Action<int, int> PlayerHitByPolice;
         public event Action<PursuitResult> PursuitEnded;
 
         public void ConfigureEscalationThresholds(
@@ -129,6 +137,8 @@ namespace RacingGame
             DistanceSurvivedMeters = 0f;
             SurvivalTimeSeconds = 0f;
             PoliceKicksCount = 0;
+            PoliceHitsTaken = 0;
+            IsDefeatedByPoliceKicks = false;
             BonusWantedMeters = 0f;
             WantedLevel = 1;
             MaxWantedLevelReached = 1;
@@ -170,6 +180,19 @@ namespace RacingGame
             PoliceKicksCount++;
             BonusWantedMeters += _kickBonusMeters;
             EvaluateWantedEscalation();
+        }
+
+        public void RecordPlayerKickedByPolice()
+        {
+            if (IsRaceEnded) return;
+            PoliceHitsTaken++;
+            int maxAllowed = Mathf.Max(1, MaxPoliceHitsAllowed);
+            PlayerHitByPolice?.Invoke(PoliceHitsTaken, maxAllowed);
+
+            if (PoliceHitsTaken >= maxAllowed)
+            {
+                TriggerPursuitDefeat(defeatedByKicks: true);
+            }
         }
 
         public void AddSurvivedDistance(float meters)
@@ -280,28 +303,39 @@ namespace RacingGame
 
             if (BustProgress >= 1f)
             {
-                IsPlayerBusted = true;
-                IsRaceEnded = true;
-                IsPlayerVictory = false;
-
-                float rewardMult = 1f;
-                if (_gm != null && _gm.MapManager != null && _gm.MapManager.SelectedMap != null)
-                {
-                    rewardMult = _gm.MapManager.SelectedMap.RewardMultiplier;
-                }
-
-                int reward = CalculateRewardMoney(rewardMult);
-                PursuitEnded?.Invoke(new PursuitResult
-                {
-                    IsBusted = true,
-                    DistanceSurvivedMeters = DistanceSurvivedMeters,
-                    SurvivalTimeSeconds = SurvivalTimeSeconds,
-                    MaxWantedLevel = MaxWantedLevelReached,
-                    FinalWantedLevel = WantedLevel,
-                    PoliceKicksCount = PoliceKicksCount,
-                    RewardMoney = reward
-                });
+                TriggerPursuitDefeat(defeatedByKicks: false);
             }
+        }
+
+        private void TriggerPursuitDefeat(bool defeatedByKicks)
+        {
+            if (IsRaceEnded) return;
+
+            IsPlayerBusted = true;
+            IsDefeatedByPoliceKicks = defeatedByKicks;
+            IsRaceEnded = true;
+            IsPlayerVictory = false;
+
+            float rewardMult = 1f;
+            if (_gm != null && _gm.MapManager != null && _gm.MapManager.SelectedMap != null)
+            {
+                rewardMult = _gm.MapManager.SelectedMap.RewardMultiplier;
+            }
+
+            int reward = CalculateRewardMoney(rewardMult);
+            PursuitEnded?.Invoke(new PursuitResult
+            {
+                IsBusted = true,
+                IsDefeatedByKicks = defeatedByKicks,
+                DistanceSurvivedMeters = DistanceSurvivedMeters,
+                SurvivalTimeSeconds = SurvivalTimeSeconds,
+                MaxWantedLevel = MaxWantedLevelReached,
+                FinalWantedLevel = WantedLevel,
+                PoliceKicksCount = PoliceKicksCount,
+                PoliceHitsTaken = PoliceHitsTaken,
+                MaxPoliceHitsAllowed = MaxPoliceHitsAllowed,
+                RewardMoney = reward
+            });
         }
 
         private float ResolveClosestPoliceDistance()
@@ -330,12 +364,20 @@ namespace RacingGame
 
         private void OnRacerKicked(Car attacker, Car victim, Vector2 hitPoint)
         {
-            if (attacker != _playerCar || victim == null) return;
+            if (attacker == null || victim == null) return;
+
+            bool attackerIsPolice = (_policeController != null && _policeController.IsPoliceCar(attacker)) ||
+                                    attacker.Driver is PoliceRacerDriver;
             bool victimIsPolice = (_policeController != null && _policeController.IsPoliceCar(victim)) ||
                                   victim.Driver is PoliceRacerDriver;
-            if (victimIsPolice)
+
+            if (attacker == _playerCar && victimIsPolice)
             {
                 RecordPoliceKick();
+            }
+            else if (victim == _playerCar && attackerIsPolice)
+            {
+                RecordPlayerKickedByPolice();
             }
         }
 

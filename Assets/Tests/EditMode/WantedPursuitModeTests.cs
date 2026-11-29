@@ -905,6 +905,166 @@ namespace RacingGame.Tests
             Assert.LessOrEqual(steerSignFlips, 2, $"Police steering flipped side {steerSignFlips} times under +/-0.4m lateral jitter.");
         }
 
+        [Test]
+        public void WantedPursuit_SpawnsOnlyPoliceAgainstPlayer_AndPoliceKickTargetsOnlyPlayer()
+        {
+            var host = TrackCleanup(new GameObject("WantedOnlyPoliceHost"));
+            var trackGo = TrackCleanup(new GameObject("WantedOnlyPoliceTrack"));
+            var playerGo = TrackCleanup(new GameObject("WantedOnlyPolicePlayer"));
+
+            WaypointTrack track = trackGo.AddComponent<WaypointTrack>();
+            track.BuildDefaultCircuit();
+            Car playerCar = playerGo.AddComponent<Car>();
+            var playerDriver = playerGo.AddComponent<PlayerDriver>();
+            playerDriver.SetInputProvider(new FakeInputProvider());
+
+            var storage = new InMemorySaveStorage();
+            var codec = new UnityJsonCodec();
+            var upgrades = new CarUpgradeSystem(storage, codec, "memory://wanted_only_police.json", VehicleStats.Default);
+
+            var gm = host.AddComponent<GameManager>();
+            var policeCtrl = host.AddComponent<PoliceChaseController>();
+
+            SetPrivateField(gm, "track", track);
+            SetPrivateField(gm, "playerCar", playerCar);
+            SetPrivateField(gm, "playerDriver", playerDriver);
+            SetPrivateField(gm, "policeController", policeCtrl);
+            SetPrivateField(gm, "aiOpponentCount", 3);
+            gm.ConfigureServices(storage: storage, jsonCodec: codec, upgradeSystem: upgrades);
+            InvokePrivateMethod(gm, "SpawnOrSyncOpponents");
+
+            // Classic mode spawns AI rivals alongside player
+            Assert.GreaterOrEqual(gm.AllCars.Count, 4);
+            bool hasAiInClassic = false;
+            for (int i = 0; i < gm.AllCars.Count; i++)
+            {
+                if (gm.AllCars[i] != playerCar && gm.AllCars[i].Driver is AIRacerDriver)
+                {
+                    hasAiInClassic = true;
+                    TrackCleanup(gm.AllCars[i].gameObject);
+                }
+            }
+            Assert.IsTrue(hasAiInClassic, "Classic mode must include AIRacerDriver rivals.");
+
+            // WantedPursuit disables normal AI racers so only Police pursue the player
+            gm.SetGameMode(GameModeType.WantedPursuit);
+            gm.StartRace();
+
+            for (int i = 0; i < gm.AllCars.Count; i++)
+            {
+                Car c = gm.AllCars[i];
+                Assert.IsNotInstanceOf<AIRacerDriver>(c.Driver, "WantedPursuit must not include regular AIRacerDriver opponents.");
+                if (c != playerCar)
+                {
+                    Assert.IsInstanceOf<PoliceRacerDriver>(c.Driver);
+                }
+            }
+            Assert.AreEqual(1 + policeCtrl.ActivePoliceUnitCount, gm.AllCars.Count);
+
+            // Police kick targets only Player, never another Police unit
+            Vector2 wp0 = track.GetWaypoint(0);
+            Vector2 dir0 = track.GetTrackDirection(0);
+            Vector2 right0 = new Vector2(dir0.y, -dir0.x);
+            float heading0 = Mathf.Atan2(dir0.y, dir0.x);
+
+            var cop2Go = TrackCleanup(new GameObject("ExtraCop"));
+            Car cop1 = policeCtrl.ActivePoliceCars[0];
+            Car cop2 = cop2Go.AddComponent<Car>();
+            cop2.ConfigureIdentity(false, PoliceChaseController.PoliceBikeBlue);
+            PoliceRacerDriver cop2Driver = cop2Go.AddComponent<PoliceRacerDriver>();
+            cop2Driver.ConfigurePolice(playerCar, "COP-2");
+            cop2.Initialize(cop2Driver, wp0 + dir0 * 10f + right0 * 1.4f, heading0, track);
+            cop1.Initialize(cop1.Driver, wp0 + dir0 * 10f, heading0, track);
+            playerCar.Initialize(playerDriver, wp0 + dir0 * 50f, heading0, track);
+
+            var testCars = new List<Car> { playerCar, cop1, cop2 };
+            Assert.IsTrue(cop1.TryStartKick(1, 0.34f, 0.58f));
+            for (int step = 0; step < 12; step++)
+            {
+                cop1.StepPhysics(0.02f, track);
+                Car hit = RaceCombatSystem.TryResolveKickHitStatic(cop1, testCars, 2.2f, 2.2f, 8f, out _);
+                Assert.IsNull(hit, "Police kick must never hit another Police car.");
+            }
+
+            // Switching back to ClassicRace restores AI rivals cleanly
+            gm.SetGameMode(GameModeType.ClassicRace);
+            bool hasAiBack = false;
+            for (int i = 0; i < gm.AllCars.Count; i++)
+            {
+                if (gm.AllCars[i].Driver is AIRacerDriver) hasAiBack = true;
+            }
+            Assert.IsTrue(hasAiBack, "Switching back to ClassicRace must restore AI opponents.");
+        }
+
+        [Test]
+        public void WantedPursuit_PlayerKickedByPoliceThreeTimes_TriggersDefeatAndFiresObserverEvents()
+        {
+            var host = TrackCleanup(new GameObject("KickDefeatHost"));
+            var trackGo = TrackCleanup(new GameObject("KickDefeatTrack"));
+            var playerGo = TrackCleanup(new GameObject("KickDefeatPlayer"));
+
+            WaypointTrack track = trackGo.AddComponent<WaypointTrack>();
+            track.BuildDefaultCircuit();
+            Car playerCar = playerGo.AddComponent<Car>();
+            var playerDriver = playerGo.AddComponent<PlayerDriver>();
+            playerDriver.SetInputProvider(new FakeInputProvider());
+
+            var storage = new InMemorySaveStorage();
+            var codec = new UnityJsonCodec();
+            var upgrades = new CarUpgradeSystem(storage, codec, "memory://kick_defeat.json", VehicleStats.Default);
+
+            var gm = host.AddComponent<GameManager>();
+            var policeCtrl = host.AddComponent<PoliceChaseController>();
+            var raceHud = host.AddComponent<RaceHUD>();
+
+            SetPrivateField(gm, "track", track);
+            SetPrivateField(gm, "playerCar", playerCar);
+            SetPrivateField(gm, "playerDriver", playerDriver);
+            SetPrivateField(gm, "policeController", policeCtrl);
+            SetPrivateField(gm, "raceHud", raceHud);
+            SetPrivateField(gm, "aiOpponentCount", 0);
+            gm.ConfigureServices(storage: storage, jsonCodec: codec, upgradeSystem: upgrades);
+            InvokePrivateMethod(gm, "SpawnOrSyncOpponents");
+
+            gm.SetGameMode(GameModeType.WantedPursuit);
+            raceHud.Bind(gm, playerCar, null, track);
+            if (raceHud.HudCanvas != null) TrackCleanup(raceHud.HudCanvas.gameObject);
+
+            gm.StartRace();
+            gm.TransitionTo(GameFlowState.Racing);
+            var wantedRule = (WantedPursuitModeRule)gm.ActiveModeRule;
+
+            var hitEvents = new List<int>();
+            PursuitResult endedResult = default;
+            bool endedFired = false;
+            wantedRule.PlayerHitByPolice += (hits, max) => hitEvents.Add(hits);
+            wantedRule.PursuitEnded += res => { endedResult = res; endedFired = true; };
+
+            wantedRule.RecordPlayerKickedByPolice();
+            wantedRule.RecordPlayerKickedByPolice();
+            Assert.AreEqual(2, wantedRule.PoliceHitsTaken);
+            Assert.IsFalse(wantedRule.IsRaceEnded);
+
+            wantedRule.RecordPlayerKickedByPolice();
+            Assert.AreEqual(3, wantedRule.PoliceHitsTaken);
+            Assert.IsTrue(wantedRule.IsRaceEnded);
+            Assert.IsFalse(wantedRule.IsPlayerVictory);
+            Assert.IsTrue(wantedRule.IsPlayerBusted);
+            Assert.IsTrue(wantedRule.IsDefeatedByPoliceKicks);
+            Assert.IsTrue(endedFired);
+            Assert.IsTrue(endedResult.IsDefeatedByKicks);
+            CollectionAssert.AreEqual(new[] { 1, 2, 3 }, hitEvents);
+
+            gm.TransitionTo(GameFlowState.Finished);
+            raceHud.RefreshHudImmediate(GameFlowState.Finished);
+            Assert.AreEqual("THẤT BẠI! (BỊ ĐÁ 3/3)", raceHud.CurrentResultsTitleText);
+
+            // Verify clean Observer unsubscribe
+            const BindingFlags lifecycleFlags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+            typeof(RaceHUD).GetMethod("OnDisable", lifecycleFlags).Invoke(raceHud, null);
+            Assert.IsFalse(raceHud.IsSubscribed);
+        }
+
         private static void SetPrivateField(object target, string fieldName, object value)
         {
             FieldInfo field = target.GetType().GetField(

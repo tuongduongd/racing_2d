@@ -348,11 +348,28 @@ namespace RacingGame
                 _allCars.Add(playerCar);
             }
 
-            AIRacerDriver[] existingAis = FindObjectsByType<AIRacerDriver>();
+            bool allowAiRivals = selectedMode != GameModeType.WantedPursuit;
+            AIRacerDriver[] existingAis = FindObjectsByType<AIRacerDriver>(FindObjectsInactive.Include);
             for (int i = 0; i < existingAis.Length; i++)
             {
                 Car aiCar = existingAis[i].GetComponent<Car>();
-                if (aiCar != null && aiCar != playerCar && !_allCars.Contains(aiCar))
+                if (aiCar == null || aiCar == playerCar) continue;
+
+                if (!allowAiRivals)
+                {
+                    if (aiCar.gameObject.activeSelf)
+                    {
+                        aiCar.gameObject.SetActive(false);
+                    }
+                    continue;
+                }
+
+                if (!aiCar.gameObject.activeSelf)
+                {
+                    aiCar.gameObject.SetActive(true);
+                }
+
+                if (!_allCars.Contains(aiCar))
                 {
                     if (aiCar.IsPlayer)
                     {
@@ -363,30 +380,33 @@ namespace RacingGame
                 }
             }
 
-            AIProfile activeProfile = GetProfileForDifficulty(difficulty);
-            for (int i = _aiDrivers.Count; i < aiOpponentCount; i++)
+            if (allowAiRivals)
             {
-                var racer = DefaultAiRacers[i % DefaultAiRacers.Length];
-                GameObject aiObj = new GameObject($"AICar_{racer.name}");
-                Car aiCar = aiObj.AddComponent<Car>();
-                if (defaultVehicleStats != null)
+                AIProfile activeProfile = GetProfileForDifficulty(difficulty);
+                for (int i = _aiDrivers.Count; i < aiOpponentCount; i++)
                 {
-                    aiCar.SetBaseStatsAsset(defaultVehicleStats);
+                    var racer = DefaultAiRacers[i % DefaultAiRacers.Length];
+                    GameObject aiObj = new GameObject($"AICar_{racer.name}");
+                    Car aiCar = aiObj.AddComponent<Car>();
+                    if (defaultVehicleStats != null)
+                    {
+                        aiCar.SetBaseStatsAsset(defaultVehicleStats);
+                    }
+                    aiCar.ConfigureIdentity(false, racer.color);
+
+                    AIRacerDriver aiDriver = aiObj.AddComponent<AIRacerDriver>();
+                    aiDriver.Configure(racer.name, activeProfile, GetAiPreferredLateralOffset(i), racer.skillOffset);
+
+                    _allCars.Add(aiCar);
+                    _aiDrivers.Add(aiDriver);
                 }
-                aiCar.ConfigureIdentity(false, racer.color);
 
-                AIRacerDriver aiDriver = aiObj.AddComponent<AIRacerDriver>();
-                aiDriver.Configure(racer.name, activeProfile, GetAiPreferredLateralOffset(i), racer.skillOffset);
-
-                _allCars.Add(aiCar);
-                _aiDrivers.Add(aiDriver);
-            }
-
-            for (int i = 0; i < _aiDrivers.Count; i++)
-            {
-                _aiDrivers[i].SetAllCars(_allCars);
-                _aiDrivers[i].SetTargetPlayer(playerCar);
-                _aiDrivers[i].SetObstacleSystem(obstacleSystem);
+                for (int i = 0; i < _aiDrivers.Count; i++)
+                {
+                    _aiDrivers[i].SetAllCars(_allCars);
+                    _aiDrivers[i].SetTargetPlayer(playerCar);
+                    _aiDrivers[i].SetObstacleSystem(obstacleSystem);
+                }
             }
 
             if (roadRenderer != null)
@@ -461,9 +481,14 @@ namespace RacingGame
         {
             selectedMode = mode;
             SaveGameModePreference(mode);
+            SpawnOrSyncOpponents();
             _activeModeRule = ResolveModeRule(mode);
             _activeModeRule.Initialize(this, track, playerCar);
             SyncActivePoliceCars();
+            if (lapManager != null && track != null)
+            {
+                lapManager.Initialize(track, new List<Car>(_allCars), totalLaps);
+            }
             GameModeChanged?.Invoke(mode);
         }
 
@@ -532,11 +557,22 @@ namespace RacingGame
         public void StartRace()
         {
             ResumeGame();
+            SpawnOrSyncOpponents();
             ApplyActiveMapSettings();
             ApplyPlayerUpgrades();
             if (skinManager != null) skinManager.ApplyToCar(playerCar);
             ApplyDifficultyToAI();
-            if (lapManager != null) lapManager.SetTotalLaps(totalLaps);
+            if (lapManager != null)
+            {
+                if (track != null)
+                {
+                    lapManager.Initialize(track, new List<Car>(_allCars), totalLaps);
+                }
+                else
+                {
+                    lapManager.SetTotalLaps(totalLaps);
+                }
+            }
             EnsureActiveModeRule().Initialize(this, track, playerCar);
             SyncActivePoliceCars();
             if (raceHud != null) raceHud.RebuildMinimapTexture();

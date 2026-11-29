@@ -58,6 +58,7 @@ namespace RacingGame
         private float _policeEngagedBannerUntil;
         private int _cachedWantedLevel = 1;
         private float _cachedBustProgress;
+        private int _cachedPoliceHitsTaken;
         private bool _hasPursuitResult;
         private PursuitResult _lastPursuitResult;
 
@@ -145,7 +146,7 @@ namespace RacingGame
         private int _lastDisplayedModeCode = -1;
         private int _lastDisplayedWantedLevel = -1;
         private int _lastDisplayedDistanceMeters = -1;
-        private int _lastDisplayedKicksCount = -1;
+        private int _lastDisplayedPoliceHitsTaken = -1;
         private float _nextLeaderboardRefreshTime = -1f;
         private readonly List<string> _lastRankingRowTexts = new List<string>();
 
@@ -254,11 +255,12 @@ namespace RacingGame
             _lastDisplayedModeCode = -1;
             _lastDisplayedWantedLevel = -1;
             _lastDisplayedDistanceMeters = -1;
-            _lastDisplayedKicksCount = -1;
+            _lastDisplayedPoliceHitsTaken = -1;
             _nextLeaderboardRefreshTime = -1f;
             _policeEngagedBannerUntil = 0f;
             _cachedWantedLevel = 1;
             _cachedBustProgress = 0f;
+            _cachedPoliceHitsTaken = 0;
             _hasPursuitResult = false;
             _lastPursuitResult = default;
             _lastRankingRowTexts.Clear();
@@ -353,9 +355,11 @@ namespace RacingGame
             {
                 _boundWantedRule.WantedLevelChanged += HandleWantedLevelChanged;
                 _boundWantedRule.BustProgressChanged += HandleBustProgressChanged;
+                _boundWantedRule.PlayerHitByPolice += HandlePlayerHitByPolice;
                 _boundWantedRule.PursuitEnded += HandlePursuitEnded;
                 _cachedWantedLevel = _boundWantedRule.WantedLevel;
                 _cachedBustProgress = _boundWantedRule.BustProgress;
+                _cachedPoliceHitsTaken = _boundWantedRule.PoliceHitsTaken;
                 attachedAny = true;
             }
 
@@ -396,6 +400,7 @@ namespace RacingGame
             {
                 _boundWantedRule.WantedLevelChanged -= HandleWantedLevelChanged;
                 _boundWantedRule.BustProgressChanged -= HandleBustProgressChanged;
+                _boundWantedRule.PlayerHitByPolice -= HandlePlayerHitByPolice;
                 _boundWantedRule.PursuitEnded -= HandlePursuitEnded;
                 _boundWantedRule = null;
             }
@@ -489,6 +494,17 @@ namespace RacingGame
             if (this == null || !isActiveAndEnabled) return;
             _cachedBustProgress = Mathf.Clamp01(progress);
             UpdateWantedHudCluster(force: true);
+        }
+
+        private void HandlePlayerHitByPolice(int hitsTaken, int maxHits)
+        {
+            if (this == null || !isActiveAndEnabled) return;
+            _cachedPoliceHitsTaken = Mathf.Max(0, hitsTaken);
+            UpdateBottomRightStatus(force: true);
+            string msg = hitsTaken >= maxHits
+                ? $"THẤT BẠI! BỊ CẢNH SÁT ĐÁ {hitsTaken}/{maxHits} LẦN!"
+                : $"BỊ CẢNH SÁT ĐÁ! ({hitsTaken}/{maxHits})";
+            ShowFlash(msg, LobbyUiBuilder.DangerRed, 2.2f);
         }
 
         private void HandlePursuitEnded(PursuitResult result)
@@ -751,7 +767,7 @@ namespace RacingGame
                 }
                 if (_bestLapLabelText != null)
                 {
-                    _bestLapLabelText.text = isWanted ? "Đá cảnh sát" : "Nhanh nhất";
+                    _bestLapLabelText.text = isWanted ? "Bị CS đá" : "Nhanh nhất";
                 }
             }
 
@@ -773,11 +789,13 @@ namespace RacingGame
                     SetTimerTextZeroAlloc(survivalTime);
                 }
 
-                int kicks = rule != null ? rule.PoliceKicksCount : 0;
-                if (_bestLapBottomText != null && (force || kicks != _lastDisplayedKicksCount))
+                int hitsTaken = rule != null ? rule.PoliceHitsTaken : _cachedPoliceHitsTaken;
+                int maxHits = rule != null ? Mathf.Max(1, rule.MaxPoliceHitsAllowed) : WantedPursuitModeRule.DefaultMaxPoliceHitsTaken;
+                if (_bestLapBottomText != null && (force || hitsTaken != _lastDisplayedPoliceHitsTaken))
                 {
-                    _lastDisplayedKicksCount = kicks;
-                    _bestLapBottomText.text = $"{kicks} lần";
+                    _lastDisplayedPoliceHitsTaken = hitsTaken;
+                    _bestLapBottomText.text = $"{hitsTaken} / {maxHits}";
+                    _bestLapBottomText.color = hitsTaken > 0 ? LobbyUiBuilder.DangerRed : LobbyUiBuilder.TextPrimary;
                 }
                 return;
             }
@@ -1110,11 +1128,14 @@ namespace RacingGame
                 : new PursuitResult
                 {
                     IsBusted = rule != null && rule.IsPlayerBusted,
+                    IsDefeatedByKicks = rule != null && rule.IsDefeatedByPoliceKicks,
                     DistanceSurvivedMeters = rule != null ? rule.DistanceSurvivedMeters : 0f,
                     SurvivalTimeSeconds = rule != null ? rule.SurvivalTimeSeconds : 0f,
                     MaxWantedLevel = rule != null ? rule.MaxWantedLevelReached : _cachedWantedLevel,
                     FinalWantedLevel = rule != null ? rule.WantedLevel : _cachedWantedLevel,
                     PoliceKicksCount = rule != null ? rule.PoliceKicksCount : 0,
+                    PoliceHitsTaken = rule != null ? rule.PoliceHitsTaken : _cachedPoliceHitsTaken,
+                    MaxPoliceHitsAllowed = rule != null ? rule.MaxPoliceHitsAllowed : WantedPursuitModeRule.DefaultMaxPoliceHitsTaken,
                     RewardMoney = _gameManager != null ? _gameManager.LastPrizeEarned : 0
                 };
 
@@ -1125,7 +1146,7 @@ namespace RacingGame
             if (_resultsTitleText != null)
             {
                 _resultsTitleText.color = LobbyUiBuilder.DangerRed;
-                _resultsTitleText.text = "BỊ BẮT!";
+                _resultsTitleText.text = res.IsDefeatedByKicks ? "THẤT BẠI! (BỊ ĐÁ 3/3)" : "BỊ BẮT!";
             }
 
             const int summaryRowCount = 4;

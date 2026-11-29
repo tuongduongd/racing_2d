@@ -336,7 +336,34 @@ namespace RacingGame
         {
             if (!IsPursuing) return;
             _sirenTimer += dt;
+            ReengageDistantUnits();
             UpdatePursuitMetrics(dt);
+        }
+
+        private void ReengageDistantUnits()
+        {
+            if (_playerCar == null || _track == null || _track.TotalLength <= 300f) return;
+
+            float totalLen = _track.TotalLength;
+            float playerDist = _playerCar.TrackDistance;
+
+            for (int i = 0; i < _activePoliceCars.Count; i++)
+            {
+                Car unitCar = _activePoliceCars[i];
+                PoliceRacerDriver unitDriver = FindDriverForUnit(unitCar);
+                if (unitCar == null || unitDriver == null || !unitCar.gameObject.activeInHierarchy || !unitDriver.IsChaseActive)
+                {
+                    continue;
+                }
+
+                float signedDelta = PoliceRacerDriver.SignedTrackDelta(unitCar.TrackDistance, playerDist, totalLen);
+                if (Mathf.Abs(signedDelta) > 180f)
+                {
+                    float flankSide = i == 0 ? 0f : (i == 1 ? -1f : 1f);
+                    PlaceUnitBehindPlayer(unitCar, unitDriver, _playerCar, _track, i, flankSide);
+                    unitCar.Physics.SetVelocity(unitCar.Physics.Forward * Mathf.Max(18f, _playerCar.Physics.Speed * 0.95f));
+                }
+            }
         }
 
         public float GetClosestDistanceToPlayer(Car playerOverride = null, WaypointTrack trackOverride = null)

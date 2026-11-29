@@ -156,8 +156,7 @@ namespace RacingGame
                 desiredTargetLateral = Mathf.Lerp(0f, desiredSideOffset, blend);
 
                 float scaledStrikeLat = Mathf.Clamp(strikeRangeLateral * (track.LaneWidth / 4f), 2.2f, 4.4f);
-                if (absDz <= strikeRangeLongitudinal && absLatDelta <= scaledStrikeLat && car.CanKick &&
-                    _targetPlayer.Physics.Speed > WantedPursuitModeRule.DefaultBustSpeedThreshold)
+                if (absDz <= strikeRangeLongitudinal && absLatDelta <= scaledStrikeLat && car.CanKick)
                 {
                     shouldKick = true;
                 }
@@ -215,7 +214,7 @@ namespace RacingGame
             float catchUpFactor = 1.0f;
             if (_targetPlayer != null)
             {
-                catchUpFactor = Mathf.Lerp(0.84f, 1.08f, Mathf.InverseLerp(-14f, 14f, dzToPlayer));
+                catchUpFactor = Mathf.Lerp(0.86f, 1.22f, Mathf.InverseLerp(-14f, 45f, dzToPlayer));
             }
 
             float desiredTopSpeed = car.Physics.MaxSpeed * catchUpFactor;
