@@ -19,6 +19,7 @@ namespace RacingGame
         [Min(10f)] public float maxSpeed;
         [Min(1f)] public float maxReverseSpeed;
         [Min(0.5f)] public float turnRate;
+        [Min(20f)] public float maxDurability;
 
         public static VehicleStats Default => new VehicleStats
         {
@@ -30,7 +31,8 @@ namespace RacingGame
             rollingResistance = 0.8f,
             maxSpeed = 48f,
             maxReverseSpeed = 8f,
-            turnRate = 2.4f
+            turnRate = 2.4f,
+            maxDurability = PureVehicleStats.DefaultMaxDurability
         };
 
         /// <summary>
@@ -48,6 +50,11 @@ namespace RacingGame
             safe.maxSpeed = CoreMath.Max(10f, safe.maxSpeed);
             safe.maxReverseSpeed = CoreMath.Max(1f, safe.maxReverseSpeed);
             safe.turnRate = CoreMath.Max(0.5f, safe.turnRate);
+            if (CoreMath.Abs(safe.maxDurability) < 0.0001f)
+            {
+                safe.maxDurability = PureVehicleStats.DefaultMaxDurability;
+            }
+            safe.maxDurability = CoreMath.Max(PureVehicleStats.MinMaxDurability, safe.maxDurability);
             return safe;
         }
 
@@ -63,7 +70,8 @@ namespace RacingGame
                 rollingResistance = rollingResistance,
                 maxSpeed = maxSpeed,
                 maxReverseSpeed = maxReverseSpeed,
-                turnRate = turnRate
+                turnRate = turnRate,
+                maxDurability = maxDurability
             }.Sanitize();
         }
 
@@ -79,7 +87,8 @@ namespace RacingGame
                 rollingResistance = pure.rollingResistance,
                 maxSpeed = pure.maxSpeed,
                 maxReverseSpeed = pure.maxReverseSpeed,
-                turnRate = pure.turnRate
+                turnRate = pure.turnRate,
+                maxDurability = pure.maxDurability
             }.Sanitize();
         }
     }

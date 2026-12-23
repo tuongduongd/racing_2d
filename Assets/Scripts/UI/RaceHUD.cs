@@ -31,6 +31,7 @@ namespace RacingGame
         private TrackObstacleSystem _boundObstacleSystem;
         private PoliceChaseController _boundPoliceController;
         private WantedPursuitModeRule _boundWantedRule;
+        private VehicleDurabilityModel _boundDurability;
         private bool _isBound;
         private bool _isSubscribed;
 
@@ -68,6 +69,8 @@ namespace RacingGame
         private TMP_Text _lcdGearText;
         private Image _trackStateBadgeBg;
         private TMP_Text _trackStateText;
+        private Image _durabilityBarFill;
+        private TMP_Text _durabilityValueText;
         private readonly List<Image> _rpmSegments = new List<Image>(RpmSegmentCount);
         private float _needleAngleSmoothed;
 
@@ -104,6 +107,8 @@ namespace RacingGame
         // Post-Race Results Panel
         private GameObject _resultsPanel;
         private TMP_Text _resultsTitleText;
+        private Image _resultsRecordBadgeBg;
+        private TMP_Text _resultsRecordBadgeText;
         private TMP_Text _resultsTableHeaderText;
         private readonly List<Image> _resultRowBgs = new List<Image>();
         private readonly List<TMP_Text> _resultRows = new List<TMP_Text>();
@@ -124,6 +129,7 @@ namespace RacingGame
         private static readonly string[] CountdownStrings = { "1", "2", "3", "4", "5" };
         private static readonly string[] RankLabels = BuildRankLabels();
         private static readonly string[] SpeedStrings = BuildSpeedStrings();
+        private static readonly string[] PercentStrings = BuildPercentStrings();
         private readonly char[] _timerCharBuffer = new char[8];
         private bool _hasTimerBufferWritten;
 
@@ -147,6 +153,8 @@ namespace RacingGame
         private int _lastDisplayedWantedLevel = -1;
         private int _lastDisplayedDistanceMeters = -1;
         private int _lastDisplayedPoliceHitsTaken = -1;
+        private int _lastDisplayedDurabilityPct = -1;
+        private int _lastDurabilityColorBand = -1;
         private float _nextLeaderboardRefreshTime = -1f;
         private readonly List<string> _lastRankingRowTexts = new List<string>();
 
@@ -184,6 +192,11 @@ namespace RacingGame
         public Button ResultsRetryButton => _resultsRetryBtn;
         public Button ResultsGarageButton => _resultsGarageBtn;
         public Button ResultsMenuButton => _resultsMenuBtn;
+        public float DisplayedDurabilityFill => _durabilityBarFill != null ? _durabilityBarFill.rectTransform.anchorMax.x : 0f;
+        public string CurrentDurabilityText => _durabilityValueText != null ? _durabilityValueText.text : string.Empty;
+        public bool IsDurabilityBarVisible => _durabilityBarFill != null && _durabilityBarFill.gameObject.activeInHierarchy;
+        public bool IsResultsBadgeVisible => _resultsRecordBadgeBg != null && _resultsRecordBadgeBg.gameObject.activeSelf;
+        public string CurrentResultsBadgeText => _resultsRecordBadgeText != null ? _resultsRecordBadgeText.text : string.Empty;
 
         private static string[] BuildRankLabels()
         {
@@ -202,6 +215,16 @@ namespace RacingGame
             for (int i = 0; i < cache.Length; i++)
             {
                 cache[i] = i.ToString("000");
+            }
+            return cache;
+        }
+
+        private static string[] BuildPercentStrings()
+        {
+            string[] cache = new string[101];
+            for (int i = 0; i < cache.Length; i++)
+            {
+                cache[i] = $"{i}%";
             }
             return cache;
         }
@@ -256,6 +279,8 @@ namespace RacingGame
             _lastDisplayedWantedLevel = -1;
             _lastDisplayedDistanceMeters = -1;
             _lastDisplayedPoliceHitsTaken = -1;
+            _lastDisplayedDurabilityPct = -1;
+            _lastDurabilityColorBand = -1;
             _nextLeaderboardRefreshTime = -1f;
             _policeEngagedBannerUntil = 0f;
             _cachedWantedLevel = 1;
@@ -278,6 +303,15 @@ namespace RacingGame
         public void RefreshHudImmediate(GameFlowState? stateOverride = null)
         {
             EnsureBuilt();
+            GameFlowState state = stateOverride ?? (_gameManager != null ? _gameManager.CurrentFlowState : GameFlowState.Racing);
+            if (_hudRoot != null)
+            {
+                bool visible = state != GameFlowState.MainMenu && state != GameFlowState.UpgradeShop;
+                if (_hudRoot.activeSelf != visible)
+                {
+                    _hudRoot.SetActive(visible);
+                }
+            }
             if (_player != null)
             {
                 UpdateDashboardCluster(force: true);
@@ -288,8 +322,11 @@ namespace RacingGame
             UpdateLeaderboardAndButtons(force: true);
             UpdateMinimapDots();
 
-            GameFlowState state = stateOverride ?? (_gameManager != null ? _gameManager.CurrentFlowState : GameFlowState.Racing);
             UpdateStateOverlays(state);
+            if (state == GameFlowState.Finished && _resultsPanel != null && _resultsPanel.activeSelf)
+            {
+                RefreshResultsPanel();
+            }
         }
 
         private void OnEnable()
@@ -363,6 +400,14 @@ namespace RacingGame
                 attachedAny = true;
             }
 
+            _boundDurability = _player != null ? _player.Durability : null;
+            if (_boundDurability != null)
+            {
+                _boundDurability.DurabilityChanged += HandleDurabilityChanged;
+                _boundDurability.VehicleWrecked += HandlePlayerVehicleWrecked;
+                attachedAny = true;
+            }
+
             _isSubscribed = attachedAny;
         }
 
@@ -403,6 +448,13 @@ namespace RacingGame
                 _boundWantedRule.PlayerHitByPolice -= HandlePlayerHitByPolice;
                 _boundWantedRule.PursuitEnded -= HandlePursuitEnded;
                 _boundWantedRule = null;
+            }
+
+            if (_boundDurability != null)
+            {
+                _boundDurability.DurabilityChanged -= HandleDurabilityChanged;
+                _boundDurability.VehicleWrecked -= HandlePlayerVehicleWrecked;
+                _boundDurability = null;
             }
 
             _isSubscribed = false;
@@ -518,6 +570,19 @@ namespace RacingGame
             {
                 RefreshResultsPanel();
             }
+        }
+
+        private void HandleDurabilityChanged(float current, float max)
+        {
+            if (this == null || !isActiveAndEnabled) return;
+            UpdateDurabilityGauge(force: true);
+        }
+
+        private void HandlePlayerVehicleWrecked()
+        {
+            if (this == null || !isActiveAndEnabled) return;
+            UpdateDurabilityGauge(force: true);
+            ShowFlash("XE HỎNG HOÀN TOÀN!", LobbyUiBuilder.DangerRed, 2.5f);
         }
 
         private void ShowFlash(string msg, Color color, float duration = -1f)
@@ -653,6 +718,51 @@ namespace RacingGame
                     }
                 }
             }
+
+            UpdateDurabilityGauge(force);
+        }
+
+        private void UpdateDurabilityGauge(bool force = false)
+        {
+            if (_player == null) return;
+
+            float norm = _player.NormalizedDurability;
+            int pct = Mathf.Clamp(Mathf.RoundToInt(norm * 100f), 0, 100);
+            int colorBand = pct >= 60 ? 0 : (pct >= 30 ? 1 : 2);
+
+            if (_durabilityBarFill != null)
+            {
+                if (force || pct != _lastDisplayedDurabilityPct)
+                {
+                    _durabilityBarFill.rectTransform.anchorMax = new Vector2(norm, 1f);
+                }
+
+                if (colorBand == 2)
+                {
+                    float blink = 0.55f + 0.45f * Mathf.Sin(Time.unscaledTime * 10f);
+                    Color c = LobbyUiBuilder.DangerRed;
+                    c.a = blink;
+                    _durabilityBarFill.color = c;
+                }
+                else if (force || colorBand != _lastDurabilityColorBand)
+                {
+                    _durabilityBarFill.color = colorBand == 0
+                        ? LobbyUiBuilder.ElectricCyan
+                        : LobbyUiBuilder.SafetyAmber;
+                }
+            }
+
+            if (_durabilityValueText != null &&
+                (force || pct != _lastDisplayedDurabilityPct || colorBand != _lastDurabilityColorBand))
+            {
+                _durabilityValueText.text = PercentStrings[pct];
+                _durabilityValueText.color = colorBand == 2
+                    ? LobbyUiBuilder.DangerRed
+                    : (colorBand == 1 ? LobbyUiBuilder.SafetyAmber : LobbyUiBuilder.ElectricCyan);
+            }
+
+            _lastDisplayedDurabilityPct = pct;
+            _lastDurabilityColorBand = colorBand;
         }
 
         private void UpdateTopCenterRank(bool force = false)
@@ -1077,13 +1187,22 @@ namespace RacingGame
                 _resultsTableHeaderText.text = "Hạng & Tay đua<pos=52%>Thời gian<pos=77%>Nhanh nhất";
             }
 
+            bool isWrecked = _gameManager != null && _gameManager.IsPlayerWrecked;
             int finishPos = _gameManager != null ? _gameManager.LastFinishPosition : 0;
             if (_resultsTitleText != null)
             {
-                _resultsTitleText.color = LobbyUiBuilder.TextPrimary;
-                _resultsTitleText.text = finishPos > 0
-                    ? $"Hạng {finishPos} — Kết quả chặng đua"
-                    : "Kết quả chặng đua";
+                if (isWrecked)
+                {
+                    _resultsTitleText.color = LobbyUiBuilder.DangerRed;
+                    _resultsTitleText.text = "XE HỎNG HOÀN TOÀN";
+                }
+                else
+                {
+                    _resultsTitleText.color = LobbyUiBuilder.TextPrimary;
+                    _resultsTitleText.text = finishPos > 0
+                        ? $"Hạng {finishPos} — Kết quả chặng đua"
+                        : "Kết quả chặng đua";
+                }
             }
 
             for (int i = 0; i < _resultRows.Count; i++)
@@ -1108,7 +1227,7 @@ namespace RacingGame
                         : LobbyUiBuilder.SurfaceContainer;
                 }
                 _resultRows[i].color = isPlayer ? LobbyUiBuilder.SafetyAmber : LobbyUiBuilder.TextPrimary;
-                string finishTime = r.IsFinished ? FormatTime(r.FinishTime) : "đang chạy...";
+                string finishTime = r.IsFinished ? FormatTime(r.FinishTime) : (isPlayer && isWrecked ? "xe hỏng" : "đang chạy...");
                 string best = r.HasBestLap ? FormatTime(r.BestLapTime) : "--:--.--";
                 _resultRows[i].text = $"{i + 1}. {r.RacerName}<pos=52%>{finishTime}<pos=77%>{best}";
             }
@@ -1116,8 +1235,12 @@ namespace RacingGame
             if (_prizeText != null && _gameManager != null)
             {
                 int totalMoney = _gameManager.UpgradeSystem != null ? _gameManager.UpgradeSystem.Money : 0;
-                _prizeText.text = $"Thưởng hạng {finishPos}: +{_gameManager.LastPrizeEarned:N0} xu  •  Tổng: {totalMoney:N0} xu";
+                _prizeText.text = isWrecked
+                    ? $"Xe hỏng giữa chặng — +0 xu  •  Tổng: {totalMoney:N0} xu"
+                    : $"Thưởng hạng {finishPos}: +{_gameManager.LastPrizeEarned:N0} xu  •  Tổng: {totalMoney:N0} xu";
             }
+
+            UpdateResultsRecordBadge(!isWrecked);
         }
 
         private void RefreshWantedResultsPanel()
@@ -1129,6 +1252,7 @@ namespace RacingGame
                 {
                     IsBusted = rule != null && rule.IsPlayerBusted,
                     IsDefeatedByKicks = rule != null && rule.IsDefeatedByPoliceKicks,
+                    IsWrecked = rule != null && rule.IsPlayerWrecked,
                     DistanceSurvivedMeters = rule != null ? rule.DistanceSurvivedMeters : 0f,
                     SurvivalTimeSeconds = rule != null ? rule.SurvivalTimeSeconds : 0f,
                     MaxWantedLevel = rule != null ? rule.MaxWantedLevelReached : _cachedWantedLevel,
@@ -1146,7 +1270,9 @@ namespace RacingGame
             if (_resultsTitleText != null)
             {
                 _resultsTitleText.color = LobbyUiBuilder.DangerRed;
-                _resultsTitleText.text = res.IsDefeatedByKicks ? "THẤT BẠI! (BỊ ĐÁ 3/3)" : "BỊ BẮT!";
+                _resultsTitleText.text = res.IsWrecked
+                    ? "XE HỎNG HOÀN TOÀN"
+                    : (res.IsDefeatedByKicks ? "THẤT BẠI! (BỊ ĐÁ 3/3)" : "BỊ BẮT!");
             }
 
             const int summaryRowCount = 4;
@@ -1188,6 +1314,37 @@ namespace RacingGame
                     ? _gameManager.UpgradeSystem.Money
                     : 0;
                 _prizeText.text = $"Thưởng truy nã: +{reward:N0} xu  •  Tổng: {totalMoney:N0} xu";
+            }
+
+            UpdateResultsRecordBadge(true);
+        }
+
+        private void UpdateResultsRecordBadge(bool allowVisible)
+        {
+            if (_resultsRecordBadgeBg == null || _resultsRecordBadgeText == null) return;
+
+            LeaderboardRecordResult lb = _gameManager != null ? _gameManager.LastLeaderboardResult : default;
+            if (!allowVisible || !lb.Recorded)
+            {
+                _resultsRecordBadgeBg.gameObject.SetActive(false);
+                return;
+            }
+
+            _resultsRecordBadgeBg.gameObject.SetActive(true);
+            string grade = string.IsNullOrWhiteSpace(lb.Grade) ? "C" : lb.Grade;
+            if (lb.IsNewRecord)
+            {
+                _resultsRecordBadgeBg.color = LobbyUiBuilder.SafetyAmber;
+                _resultsRecordBadgeText.color = LobbyUiBuilder.OnAmber;
+                _resultsRecordBadgeText.text = $"Hạng {grade}  •  ★ KỶ LỤC MỚI! (#1)";
+            }
+            else
+            {
+                _resultsRecordBadgeBg.color = LobbyUiBuilder.SurfaceHigh;
+                _resultsRecordBadgeText.color = LobbyUiBuilder.ElectricCyan;
+                _resultsRecordBadgeText.text = lb.Rank > 0
+                    ? $"Hạng {grade}  •  Top #{lb.Rank}"
+                    : $"Hạng {grade}";
             }
         }
 
@@ -1454,7 +1611,7 @@ namespace RacingGame
             dashRt.anchorMax = Vector2.zero;
             dashRt.pivot = Vector2.zero;
             dashRt.anchoredPosition = new Vector2(SafeMarginX, SafeMarginY);
-            dashRt.sizeDelta = new Vector2(344f, 134f);
+            dashRt.sizeDelta = new Vector2(344f, 168f);
 
             // Analog RPM Dial + Rotating Red Needle
             GameObject dialObj = new GameObject("TachDial");
@@ -1466,7 +1623,7 @@ namespace RacingGame
             dialRt.anchorMin = Vector2.zero;
             dialRt.anchorMax = Vector2.zero;
             dialRt.pivot = new Vector2(0.5f, 0.5f);
-            dialRt.anchoredPosition = new Vector2(64f, 67f);
+            dialRt.anchoredPosition = new Vector2(64f, 101f);
             dialRt.sizeDelta = new Vector2(104f, 104f);
 
             GameObject needleObj = new GameObject("Needle");
@@ -1536,6 +1693,37 @@ namespace RacingGame
                 segImg.color = LobbyUiBuilder.SurfaceContainer;
                 _rpmSegments.Add(segImg);
             }
+
+            // Vehicle Durability Gauge Row
+            TMP_Text durLbl = LobbyUiBuilder.CreateTmpText(
+                dashBg.transform, "DurabilityLabel", "ĐỘ BỀN",
+                LobbyUiBuilder.FontCaption, LobbyUiBuilder.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            LobbyUiBuilder.PlaceTopLeft(durLbl.rectTransform, 14f, -132f, 66f, 22f);
+
+            Image durTrack = LobbyUiBuilder.CreateCyberPanel(
+                dashBg.transform, "DurabilityBarTrack", LobbyUiBuilder.SurfaceLowest);
+            LobbyUiBuilder.PlaceTopLeft(durTrack.rectTransform, 84f, -135f, 196f, 16f);
+
+            GameObject durInner = new GameObject("DurabilityBarInner");
+            durInner.transform.SetParent(durTrack.transform, false);
+            RectTransform durInnerRt = durInner.AddComponent<RectTransform>();
+            LobbyUiBuilder.StretchFill(durInnerRt, 2f, 2f);
+
+            GameObject durFillObj = new GameObject("DurabilityBarFill");
+            durFillObj.transform.SetParent(durInner.transform, false);
+            _durabilityBarFill = durFillObj.AddComponent<Image>();
+            _durabilityBarFill.color = LobbyUiBuilder.ElectricCyan;
+            _durabilityBarFill.raycastTarget = false;
+            RectTransform durFillRt = _durabilityBarFill.rectTransform;
+            durFillRt.anchorMin = Vector2.zero;
+            durFillRt.anchorMax = new Vector2(1f, 1f);
+            durFillRt.offsetMin = Vector2.zero;
+            durFillRt.offsetMax = Vector2.zero;
+
+            _durabilityValueText = LobbyUiBuilder.CreateTmpText(
+                dashBg.transform, "DurabilityValue", "100%",
+                LobbyUiBuilder.FontCaption, LobbyUiBuilder.ElectricCyan, TextAlignmentOptions.MidlineRight, FontStyles.Bold);
+            LobbyUiBuilder.PlaceTopRight(_durabilityValueText.rectTransform, -14f, -132f, 48f, 22f);
         }
 
         private void BuildBottomRightReadout(Transform parent)
@@ -1646,11 +1834,21 @@ namespace RacingGame
             _resultsTitleText = LobbyUiBuilder.CreateTmpText(
                 _resultsPanel.transform, "ResultsTitle", "Kết quả chặng đua",
                 LobbyUiBuilder.FontModalTitle, LobbyUiBuilder.TextPrimary, TextAlignmentOptions.Center, FontStyles.Bold);
-            LobbyUiBuilder.PlaceTop(_resultsTitleText.rectTransform, -24f, 624f, 38f);
+            LobbyUiBuilder.PlaceTop(_resultsTitleText.rectTransform, -18f, 624f, 34f);
+
+            _resultsRecordBadgeBg = LobbyUiBuilder.CreateCyberPanel(
+                _resultsPanel.transform, "ResultsRecordBadge", LobbyUiBuilder.SurfaceHigh);
+            LobbyUiBuilder.PlaceTop(_resultsRecordBadgeBg.rectTransform, -56f, 400f, 26f);
+
+            _resultsRecordBadgeText = LobbyUiBuilder.CreateTmpText(
+                _resultsRecordBadgeBg.transform, "ResultsRecordBadgeText", "",
+                LobbyUiBuilder.FontCaption, LobbyUiBuilder.ElectricCyan, TextAlignmentOptions.Center, FontStyles.Bold);
+            LobbyUiBuilder.StretchFill(_resultsRecordBadgeText.rectTransform, 10f, 1f);
+            _resultsRecordBadgeBg.gameObject.SetActive(false);
 
             Image tableHeaderBg = LobbyUiBuilder.CreateCyberPanel(
                 _resultsPanel.transform, "ResultsTableHeader", LobbyUiBuilder.SurfaceLow);
-            LobbyUiBuilder.PlaceTopLeft(tableHeaderBg.rectTransform, 28f, -74f, 624f, 30f);
+            LobbyUiBuilder.PlaceTopLeft(tableHeaderBg.rectTransform, 28f, -88f, 624f, 28f);
 
             _resultsTableHeaderText = LobbyUiBuilder.CreateTmpText(
                 tableHeaderBg.transform, "HeaderCols",
@@ -1696,7 +1894,7 @@ namespace RacingGame
                 int idx = _resultRows.Count;
                 Image rowBg = LobbyUiBuilder.CreateCyberPanel(
                     _resultsPanel.transform, $"ResRowBg_{idx}", LobbyUiBuilder.SurfaceContainer);
-                LobbyUiBuilder.PlaceTopLeft(rowBg.rectTransform, 28f, -110f - idx * 34f, 624f, 30f);
+                LobbyUiBuilder.PlaceTopLeft(rowBg.rectTransform, 28f, -122f - idx * 32f, 624f, 28f);
 
                 TMP_Text row = LobbyUiBuilder.CreateTmpText(
                     rowBg.transform, $"ResRow_{idx}", "",

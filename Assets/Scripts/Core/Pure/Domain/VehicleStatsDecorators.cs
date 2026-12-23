@@ -156,4 +156,26 @@ namespace RacingGame
             return current;
         }
     }
+
+    public sealed class ChassisDurabilityDecorator : VehicleStatsDecorator
+    {
+        private readonly int _level;
+        private readonly float _durabilityPerLevel;
+
+        public ChassisDurabilityDecorator(
+            IVehicleStatsProvider inner,
+            int level,
+            float durabilityPerLevel = 15f)
+            : base(inner)
+        {
+            _level = CoreMath.Max(0, level);
+            _durabilityPerLevel = CoreMath.Max(0f, durabilityPerLevel);
+        }
+
+        protected override PureVehicleStats ModifyStats(PureVehicleStats current)
+        {
+            current.maxDurability += _level * _durabilityPerLevel;
+            return current;
+        }
+    }
 }

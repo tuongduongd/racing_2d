@@ -67,10 +67,32 @@ namespace RacingGame
         private readonly List<TrackObstacle> _obstacles = new List<TrackObstacle>();
         private ObstacleKind[] _allowedKindsOverride;
         private IObstacleFactory _obstacleFactory = new TrackObstacleFactory();
+        private float _solidObstacleDamage = 18f;
 
         public event Action<Car, TrackObstacle> ObstacleHit;
 
         public IObstacleFactory ObstacleFactory => _obstacleFactory;
+        public float SolidObstacleDamage => _solidObstacleDamage;
+
+        public void ConfigureDamage(float solidObstacleDamage)
+        {
+            _solidObstacleDamage = Mathf.Max(0f, solidObstacleDamage);
+        }
+
+        public static float CalculateSolidObstacleDamage(ObstacleKind kind, float baseSolidDamage)
+        {
+            float safeBase = Mathf.Max(0f, baseSolidDamage);
+            return kind switch
+            {
+                ObstacleKind.Pothole => 0f,
+                ObstacleKind.OilSlick => 0f,
+                ObstacleKind.TrafficCone => safeBase * 0.55f,
+                ObstacleKind.OilBarrel => safeBase * 0.90f,
+                ObstacleKind.RoadBarrier => safeBase * 1.00f,
+                ObstacleKind.ParkedBus => safeBase * 1.35f,
+                _ => safeBase
+            };
+        }
 
         public bool EnableObstacles
         {
@@ -317,7 +339,7 @@ namespace RacingGame
             };
         }
 
-        private static void ApplyObstacleImpact(Car car, TrackObstacle obs, WaypointTrack track)
+        private void ApplyObstacleImpact(Car car, TrackObstacle obs, WaypointTrack track)
         {
             bool isSurfaceHazard = obs.IsSurfaceHazard ||
                                    obs.Kind == ObstacleKind.Pothole ||
@@ -339,6 +361,12 @@ namespace RacingGame
                 backMeters,
                 backImpulse,
                 0.55f);
+
+            float damage = CalculateSolidObstacleDamage(obs.Kind, _solidObstacleDamage);
+            if (damage > 0f)
+            {
+                car.ApplyDurabilityDamage(damage);
+            }
         }
     }
 }

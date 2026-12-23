@@ -73,6 +73,7 @@ namespace RacingGame
         private IRaceCombatService _combatService;
         private CarUpgradeSystem _upgradeSystem;
         private MidRaceSaveService _midRaceSaveService;
+        private ILeaderboardService _leaderboardService;
         private GameBalanceConfig _balanceConfig;
 
         private RaceStateBase _currentState;
@@ -82,6 +83,7 @@ namespace RacingGame
         private bool _prizeAwardedForCurrentRace;
         private int _lastPrizeEarned;
         private int _lastFinishPosition;
+        private LeaderboardRecordResult _lastLeaderboardResult;
         private int _fallbackKickSide = 1;
         private bool _isPaused;
         private bool _skipNextGridResetOnEnter;
@@ -98,6 +100,7 @@ namespace RacingGame
         public LapCheckpointManager LapManager => lapManager;
         public CarUpgradeSystem UpgradeSystem => _upgradeSystem;
         public MidRaceSaveService MidRaceSaveService => EnsureMidRaceSaveService();
+        public ILeaderboardService LeaderboardService => EnsureLeaderboardService();
         public RaceAudioController AudioController => audioController;
         public IAudioService AudioService => _audioServiceOverride != null ? _audioServiceOverride : audioController;
         public IInputProvider InputProvider => _inputProviderOverride != null ? _inputProviderOverride : inputHandler;
@@ -119,8 +122,14 @@ namespace RacingGame
         public IRaceModeRule ActiveModeRule => EnsureActiveModeRule();
         public DifficultyLevel Difficulty => difficulty;
         public int TotalLaps => totalLaps;
+        public string PlayerName => ResolveActivePlayerName();
         public int LastPrizeEarned => _lastPrizeEarned;
         public int LastFinishPosition => _lastFinishPosition;
+        public bool IsPlayerWrecked => EnsureActiveModeRule().IsPlayerWrecked;
+        public LeaderboardRecordResult LastLeaderboardResult => _lastLeaderboardResult;
+        public bool LastRaceIsNewRecord => _lastLeaderboardResult.Recorded && _lastLeaderboardResult.IsNewRecord;
+        public string LastRaceGrade => _lastLeaderboardResult.Recorded ? _lastLeaderboardResult.Grade : string.Empty;
+        public int LastLeaderboardRank => _lastLeaderboardResult.Recorded ? _lastLeaderboardResult.Rank : 0;
 
         public float CountdownRemaining => _currentState != null ? _currentState.RemainingCountdown : 0f;
 
@@ -150,7 +159,8 @@ namespace RacingGame
             IRaceCombatService combatService = null,
             CarUpgradeSystem upgradeSystem = null,
             MidRaceSaveService midRaceSaveService = null,
-            GameBalanceConfig balanceConfig = null)
+            GameBalanceConfig balanceConfig = null,
+            ILeaderboardService leaderboardService = null)
         {
             if (storage != null) _storage = storage;
             if (jsonCodec != null) _jsonCodec = jsonCodec;
@@ -172,6 +182,35 @@ namespace RacingGame
             {
                 _midRaceSaveService = midRaceSaveService;
             }
+            if (leaderboardService != null)
+            {
+                _leaderboardService = leaderboardService;
+            }
+            ApplyDurabilityBalanceSettings();
+        }
+
+        private void ApplyDurabilityBalanceSettings()
+        {
+            GameBalanceConfig cfg = BalanceConfig;
+            if (obstacleSystem != null)
+            {
+                obstacleSystem.ConfigureDamage(cfg.solidObstacleDamage);
+            }
+            if (CombatService is RaceCombatSystem combat)
+            {
+                combat.ConfigureKickDamage(cfg.kickDamage, cfg.policeKickDamage);
+            }
+            for (int i = 0; i < _allCars.Count; i++)
+            {
+                if (_allCars[i] != null)
+                {
+                    _allCars[i].ConfigureWallGrazeDamage(cfg.wallGrazeDamage);
+                }
+            }
+            if (playerCar != null)
+            {
+                playerCar.ConfigureWallGrazeDamage(cfg.wallGrazeDamage);
+            }
         }
 
         private MidRaceSaveService EnsureMidRaceSaveService()
@@ -184,6 +223,20 @@ namespace RacingGame
                 _midRaceSaveService = new MidRaceSaveService(_storage, _jsonCodec, midPath, Debug.LogWarning);
             }
             return _midRaceSaveService;
+        }
+
+        private ILeaderboardService EnsureLeaderboardService()
+        {
+            _storage ??= new FileSaveStorageAdapter();
+            _jsonCodec ??= new UnityJsonCodec();
+            if (_leaderboardService == null)
+            {
+                string lbPath = Path.Combine(Application.persistentDataPath, "leaderboard.json");
+                var svc = new LeaderboardService(_storage, _jsonCodec, lbPath, Debug.LogWarning);
+                svc.Load();
+                _leaderboardService = svc;
+            }
+            return _leaderboardService;
         }
 
         private void EnsureStatesInitialized()
@@ -209,6 +262,7 @@ namespace RacingGame
             }
 
             EnsureMidRaceSaveService();
+            EnsureLeaderboardService();
 
             if (_states.Count == 0)
             {
@@ -218,6 +272,8 @@ namespace RacingGame
                 _states[GameFlowState.Finished] = new FinishedState();
                 _states[GameFlowState.UpgradeShop] = new UpgradeShopState();
             }
+
+            ApplyDurabilityBalanceSettings();
         }
 
         private void Start()
@@ -236,6 +292,7 @@ namespace RacingGame
             ApplyActiveMapSettings();
             obstacleSystem.SpawnObstacles(track);
             EnsureActiveModeRule().Initialize(this, track, playerCar);
+            ApplyDurabilityBalanceSettings();
             SyncActivePoliceCars();
 
             BindSystemEvents();
@@ -292,7 +349,7 @@ namespace RacingGame
             policeController = GetOrAdd(policeController);
             ApplyActiveMapSettings();
 
-            playerDriver.SetDriverName("Bạn");
+            playerDriver.SetDriverName(ResolveActivePlayerName());
             if (_inputProviderOverride != null)
             {
                 playerDriver.SetInputProvider(_inputProviderOverride);
@@ -557,6 +614,10 @@ namespace RacingGame
         public void StartRace()
         {
             ResumeGame();
+            if (playerDriver != null)
+            {
+                playerDriver.SetDriverName(ResolveActivePlayerName());
+            }
             SpawnOrSyncOpponents();
             ApplyActiveMapSettings();
             ApplyPlayerUpgrades();
@@ -574,11 +635,13 @@ namespace RacingGame
                 }
             }
             EnsureActiveModeRule().Initialize(this, track, playerCar);
+            ApplyDurabilityBalanceSettings();
             SyncActivePoliceCars();
             if (raceHud != null) raceHud.RebuildMinimapTexture();
             _prizeAwardedForCurrentRace = false;
             _lastPrizeEarned = 0;
             _lastFinishPosition = 0;
+            _lastLeaderboardResult = default;
             TransitionTo(GameFlowState.Countdown);
         }
 
@@ -633,7 +696,9 @@ namespace RacingGame
                     finishPosition = prog != null ? prog.FinishPosition : 0,
                     finishTime = prog != null ? prog.FinishTime : 0f,
                     lastLapTime = prog != null ? prog.LastLapTime : 0f,
-                    bestLapTime = prog != null ? prog.BestLapTime : 0f
+                    bestLapTime = prog != null ? prog.BestLapTime : 0f,
+                    currentDurability = c.CurrentDurability,
+                    isWrecked = c.IsWrecked
                 });
             }
 
@@ -658,6 +723,10 @@ namespace RacingGame
             {
                 SetupReferences();
                 SpawnOrSyncOpponents();
+            }
+            else if (playerDriver != null)
+            {
+                playerDriver.SetDriverName(ResolveActivePlayerName());
             }
 
             if (mapManager != null && !string.IsNullOrEmpty(snapshot.mapId))
@@ -696,6 +765,7 @@ namespace RacingGame
                     new Vector2(rSnap.velX, rSnap.velY),
                     rSnap.headingRad,
                     track);
+                targetCar.RestoreDurabilityState(rSnap.currentDurability, rSnap.isWrecked);
             }
 
             if (lapManager != null)
@@ -708,6 +778,10 @@ namespace RacingGame
                 obstacleSystem.SpawnObstacles(track);
             }
 
+            EnsureActiveModeRule().Initialize(this, track, playerCar);
+            ApplyDurabilityBalanceSettings();
+            SyncActivePoliceCars();
+
             if (raceHud != null)
             {
                 raceHud.RebuildMinimapTexture();
@@ -717,8 +791,13 @@ namespace RacingGame
             _prizeAwardedForCurrentRace = false;
             _lastPrizeEarned = 0;
             _lastFinishPosition = 0;
+            _lastLeaderboardResult = default;
 
             TransitionTo(GameFlowState.Racing);
+            if (raceHud != null)
+            {
+                raceHud.RefreshHudImmediate(GameFlowState.Racing);
+            }
             return true;
         }
 
@@ -906,6 +985,31 @@ namespace RacingGame
             }
         }
 
+        public bool SetPlayerName(string rawName)
+        {
+            EnsureStatesInitialized();
+            bool changed = _upgradeSystem != null && _upgradeSystem.SetPlayerName(rawName, true);
+            string activeName = ResolveActivePlayerName();
+            if (playerDriver != null)
+            {
+                playerDriver.SetDriverName(activeName);
+            }
+            return changed;
+        }
+
+        private string ResolveActivePlayerName()
+        {
+            if (_upgradeSystem != null)
+            {
+                return _upgradeSystem.PlayerName;
+            }
+            if (playerDriver != null && !string.IsNullOrWhiteSpace(playerDriver.DriverName))
+            {
+                return ProgressionRuleEngine.SanitizePlayerName(playerDriver.DriverName);
+            }
+            return ProgressionRuleEngine.DefaultPlayerName;
+        }
+
         public bool TryBuyUpgrade(UpgradeType type)
         {
             if (_upgradeSystem == null) return false;
@@ -927,7 +1031,13 @@ namespace RacingGame
             {
                 _upgradeSystem.ResetProgress();
             }
+            if (playerDriver != null)
+            {
+                playerDriver.SetDriverName(ResolveActivePlayerName());
+            }
             EnsureMidRaceSaveService().ClearSavedRace();
+            EnsureLeaderboardService().ClearAll();
+            _lastLeaderboardResult = default;
             if (mapManager != null)
             {
                 mapManager.ResetProgress();
@@ -951,6 +1061,7 @@ namespace RacingGame
                     : (_balanceConfig != null ? VehicleStats.FromPure(_balanceConfig.defaultVehicleStats) : playerCar.BaseStats);
                 _upgradeSystem.SetBaseStats(baseStats);
                 _upgradeSystem.ApplyToCar(playerCar.Physics);
+                playerCar.SyncDurabilityMaxFromStats(resetFull: true);
                 ApplyDifficultyToAI();
             }
         }
@@ -1007,6 +1118,7 @@ namespace RacingGame
 
             if (lapManager != null) lapManager.ResetRace();
             EnsureActiveModeRule().Reset();
+            ApplyDurabilityBalanceSettings();
             SyncActivePoliceCars();
             if (raceHud != null) raceHud.ClearMessage();
         }
@@ -1072,6 +1184,7 @@ namespace RacingGame
             IRaceModeRule activeRule = EnsureActiveModeRule();
             TrackDefinition activeMap = mapManager != null ? mapManager.SelectedMap : null;
             float rewardMult = activeMap != null ? activeMap.RewardMultiplier : 1.0f;
+            string mapId = activeMap != null && !string.IsNullOrWhiteSpace(activeMap.MapId) ? activeMap.MapId : "city_morning";
 
             if (activeRule.ModeType != GameModeType.ClassicRace)
             {
@@ -1083,6 +1196,31 @@ namespace RacingGame
                     _upgradeSystem.AddMoney(_lastPrizeEarned);
                     _upgradeSystem.Save();
                 }
+                if (activeRule is WantedPursuitModeRule wantedRule)
+                {
+                    _lastLeaderboardResult = EnsureLeaderboardService().RecordPursuitResult(
+                        mapId,
+                        playerCar.RacerName,
+                        wantedRule.DistanceSurvivedMeters,
+                        wantedRule.SurvivalTimeSeconds,
+                        wantedRule.MaxWantedLevelReached,
+                        wantedRule.PoliceKicksCount,
+                        difficulty);
+                }
+                else
+                {
+                    _lastLeaderboardResult = default;
+                }
+                EnsureMidRaceSaveService().ClearSavedRace();
+                return;
+            }
+
+            if (activeRule.IsPlayerWrecked)
+            {
+                _prizeAwardedForCurrentRace = true;
+                _lastFinishPosition = 0;
+                _lastPrizeEarned = 0;
+                _lastLeaderboardResult = default;
                 EnsureMidRaceSaveService().ClearSavedRace();
                 return;
             }
@@ -1098,10 +1236,24 @@ namespace RacingGame
                 ? _upgradeSystem.AwardRaceResult(_lastFinishPosition, p.FinishTime, rewardMult)
                 : 0;
 
-            string mapId = activeMap != null ? activeMap.MapId : "city_morning";
-            if (_upgradeSystem != null && p.IsFinished && p.FinishTime > 0f)
+            if (p.IsFinished && p.FinishTime > 0f)
             {
-                _upgradeSystem.RecordHighScore(mapId, playerCar.RacerName, p.FinishTime, totalLaps, difficulty);
+                if (_upgradeSystem != null)
+                {
+                    _upgradeSystem.RecordHighScore(mapId, playerCar.RacerName, p.FinishTime, totalLaps, difficulty);
+                }
+                _lastLeaderboardResult = EnsureLeaderboardService().RecordClassicResult(
+                    mapId,
+                    playerCar.RacerName,
+                    p.FinishTime,
+                    p.BestLapTime,
+                    _lastFinishPosition,
+                    totalLaps,
+                    difficulty);
+            }
+            else
+            {
+                _lastLeaderboardResult = default;
             }
             if (activeMap != null && p.IsFinished)
             {
@@ -1189,6 +1341,7 @@ namespace RacingGame
                     aiStats.grip = anchorStats.grip * activeProfile.VehicleHandlingScale;
                     aiStats.turnRate = anchorStats.turnRate * activeProfile.VehicleHandlingScale;
                     aiCar.Physics.ConfigureStats(aiStats);
+                    aiCar.SyncDurabilityMaxFromStats(resetFull: true);
                 }
             }
         }
@@ -1399,6 +1552,8 @@ namespace RacingGame
             {
                 skinManager.SkinChanged -= OnSkinChanged;
             }
+            _classicModeRule?.UnbindEvents();
+            _wantedModeRule?.UnbindEvents();
         }
 
         private void OnCheckpointPassedAudio(RacerProgress progress, Checkpoint cp)

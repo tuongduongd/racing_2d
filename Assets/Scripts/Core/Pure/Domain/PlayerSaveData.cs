@@ -10,6 +10,7 @@ namespace RacingGame
     [Serializable]
     public class PlayerSaveData
     {
+        public string playerName = ProgressionRuleEngine.DefaultPlayerName;
         public int money = 200;
         public int engineLevel;
         public int brakesLevel;

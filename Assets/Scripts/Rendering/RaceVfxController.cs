@@ -29,18 +29,25 @@ namespace RacingGame
         private ParticleSystem _dustPs;
         private ParticleSystem _speedLinesPs;
         private ParticleSystem _nightRainPs;
+        private ParticleSystem _damageSmokePs;
         private Sprite _softParticleSprite;
         private Texture2D _softParticleTexture;
         private Material _particleMaterial;
 
         private float _impactImpulse;
         private bool _isNightStormActive;
+        private bool _isDamageCritical;
         private float _lightningTimer = 4.5f;
         private float _lightningFlashIntensity;
         private bool _lightningParity;
 
+        private static readonly Color DefaultVignetteColor = new Color(0.03f, 0.04f, 0.08f);
+        private static readonly Color CriticalVignetteColor = new Color(0.32f, 0.03f, 0.05f);
+
         public bool IsNightStormActive => _isNightStormActive;
+        public bool IsDamageCriticalActive => _isDamageCritical;
         public ParticleSystem NightRainParticleSystem => _nightRainPs;
+        public ParticleSystem DamageSmokeParticleSystem => _damageSmokePs;
         public float CurrentLightningFlash => _lightningFlashIntensity;
 
         private void OnDestroy()
@@ -83,6 +90,23 @@ namespace RacingGame
             }
         }
 
+        public void SetDamageCriticalActive(bool active)
+        {
+            _isDamageCritical = active;
+            if (!active)
+            {
+                if (_damageSmokePs != null)
+                {
+                    var emission = _damageSmokePs.emission;
+                    emission.rateOverTime = 0f;
+                }
+                if (_vignette != null)
+                {
+                    _vignette.color.value = DefaultVignetteColor;
+                }
+            }
+        }
+
         public void UpdateFrameEffects(float dt, float speedNorm, bool isOffRoad, bool isRacing, Vector3 rearTireWorldPos)
         {
             _impactImpulse = Mathf.MoveTowards(_impactImpulse, 0f, dt * 3.5f);
@@ -110,8 +134,15 @@ namespace RacingGame
 
             if (_vignette != null)
             {
-                float targetVig = isRacing ? Mathf.Lerp(0.14f, 0.30f, speedNorm) + _impactImpulse * 0.14f : 0.14f;
+                bool showCriticalVignette = _isDamageCritical && isRacing;
+                float criticalPulse = showCriticalVignette
+                    ? (0.06f + 0.06f * Mathf.Abs(Mathf.Sin(Time.unscaledTime * 7f)))
+                    : 0f;
+                float targetVig = isRacing ? Mathf.Lerp(0.14f, 0.30f, speedNorm) + _impactImpulse * 0.14f + criticalPulse : 0.14f;
                 _vignette.intensity.value = Mathf.Lerp(_vignette.intensity.value, targetVig, 1f - Mathf.Exp(-10f * dt));
+                _vignette.color.value = showCriticalVignette
+                    ? Color.Lerp(DefaultVignetteColor, CriticalVignetteColor, 0.45f + 0.40f * Mathf.Abs(Mathf.Sin(Time.unscaledTime * 7f)))
+                    : DefaultVignetteColor;
             }
 
             if (_chromaticAberration != null)
@@ -127,6 +158,14 @@ namespace RacingGame
                 var emission = _dustPs.emission;
                 bool emitDust = isRacing && isOffRoad && speedNorm > 0.08f;
                 emission.rateOverTime = emitDust ? Mathf.Lerp(14f, 38f, speedNorm) : 0f;
+            }
+
+            if (_damageSmokePs != null)
+            {
+                _damageSmokePs.transform.position = rearTireWorldPos + new Vector3(0f, 0.25f, 0f);
+                var emission = _damageSmokePs.emission;
+                bool emitSmoke = _isDamageCritical && isRacing;
+                emission.rateOverTime = emitSmoke ? Mathf.Lerp(10f, 24f, speedNorm) : 0f;
             }
 
             if (_speedLinesPs != null)
@@ -243,6 +282,7 @@ namespace RacingGame
             if (_dustPs == null) _dustPs = CreateDustSystem();
             if (_speedLinesPs == null) _speedLinesPs = CreateSpeedLinesSystem();
             if (_nightRainPs == null) _nightRainPs = CreateNightRainSystem();
+            if (_damageSmokePs == null) _damageSmokePs = CreateDamageSmokeSystem();
         }
 
         private ParticleSystem CreateSparksSystem()
@@ -400,6 +440,44 @@ namespace RacingGame
             var psr = go.GetComponent<ParticleSystemRenderer>();
             psr.sharedMaterial = _particleMaterial;
             psr.sortingOrder = 545;
+            ps.Play();
+            return ps;
+        }
+
+        private ParticleSystem CreateDamageSmokeSystem()
+        {
+            GameObject go = new GameObject("VFX_DamageSmoke");
+            go.transform.SetParent(transform, false);
+            ParticleSystem ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+            var main = ps.main;
+            main.playOnAwake = true;
+            main.loop = true;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.40f, 0.75f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.8f, 2.2f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.28f, 0.60f);
+            main.startColor = new Color(0.24f, 0.24f, 0.26f, 0.62f);
+            main.gravityModifier = -0.35f;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.maxParticles = 64;
+
+            var emission = ps.emission;
+            emission.rateOverTime = 0f;
+
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Cone;
+            shape.angle = 26f;
+            shape.radius = 0.18f;
+            shape.rotation = new Vector3(-80f, 0f, 0f);
+
+            var sizeOverLife = ps.sizeOverLifetime;
+            sizeOverLife.enabled = true;
+            sizeOverLife.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.5f, 1f, 1.35f));
+
+            var psr = go.GetComponent<ParticleSystemRenderer>();
+            psr.sharedMaterial = _particleMaterial;
+            psr.sortingOrder = 498;
             ps.Play();
             return ps;
         }

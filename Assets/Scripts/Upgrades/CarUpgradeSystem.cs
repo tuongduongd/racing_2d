@@ -15,6 +15,7 @@ namespace RacingGame
 
         private readonly ProgressionRuleEngine _engine;
 
+        public string PlayerName => _engine.PlayerName;
         public int Money => _engine.Money;
         public int RacesPlayed => _engine.RacesPlayed;
         public int RacesWon => _engine.RacesWon;
@@ -67,6 +68,9 @@ namespace RacingGame
         {
             _engine.ApplyBalanceConfig(config);
         }
+
+        public bool SetPlayerName(string rawName, bool saveImmediately = true) =>
+            _engine.SetPlayerName(rawName, saveImmediately);
 
         public int GetLevel(UpgradeType type) => _engine.GetLevel(type);
         public bool IsMaxLevel(UpgradeType type) => _engine.IsMaxLevel(type);

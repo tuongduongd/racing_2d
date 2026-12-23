@@ -293,10 +293,12 @@ namespace RacingGame.Tests
             TrackSample cornerSample = track.SampleAtDistance(96f);
             Assert.Greater(cornerSample.curvature, 0.005f,
                 "Clockwise right bend must report positive curvature to match visual RoadRashRenderer2D bend & chevrons.");
+            Assert.LessOrEqual(Mathf.Abs(cornerSample.curvature), WaypointTrack.MaxRoadCurvature + 0.0001f,
+                "Track curvature must remain bounded so curves are never overly sharp.");
 
             var car = carGo.AddComponent<Car>();
             var driver = carGo.AddComponent<ScriptedPlayerDriver>();
-            driver.Input = new VehicleInput(1f, 0f, 0f); // Player holds straight gas through a 90-degree corner
+            driver.Input = new VehicleInput(1f, 0f, 0f);
 
             Vector2 dir = track.GetTrackDirection(0);
             float startHeading = Mathf.Atan2(dir.y, dir.x);
@@ -305,6 +307,11 @@ namespace RacingGame.Tests
             const float dt = 0.02f;
             for (int step = 0; step < 200; step++) // 4.0s drives well past the 90-degree corner at s=100
             {
+                TrackSample ahead = track.SampleAtDistance(car.TrackDistance);
+                float steer = ahead.curvature > 0.003f
+                    ? Mathf.Clamp(ahead.curvature / 0.012f - car.LateralOffset * 0.06f, -1f, 1f)
+                    : 0f;
+                driver.Input = new VehicleInput(1f, 0f, steer);
                 car.StepPhysics(dt, track);
                 if (step >= 25) // After 0.5s heading align
                 {
@@ -319,7 +326,156 @@ namespace RacingGame.Tests
                 }
             }
 
+            Assert.IsTrue(car.IsOnTrack, "Steering into the right-hand corner should keep the bike on the road.");
             Assert.Greater(car.TrackDistance, 115f, "Player should have smoothly cleared the 90-degree corner.");
+        }
+
+        [Test]
+        public void RoadRashCurveHandling_NoSteerOnRightAndLeftCurves_DriftsOffRoadToBoundedEdge_AndRequiresManualSteerBack()
+        {
+            Vector2[] cwRightTurnWaypoints =
+            {
+                new Vector2(0f, 0f),
+                new Vector2(0f, 120f),
+                new Vector2(120f, 120f),
+                new Vector2(120f, 0f)
+            };
+            Vector2[] ccwLeftTurnWaypoints =
+            {
+                new Vector2(0f, 0f),
+                new Vector2(120f, 0f),
+                new Vector2(120f, 120f),
+                new Vector2(0f, 120f)
+            };
+
+            RunNoSteerCurveDriftCheck("CW_RightTurn", cwRightTurnWaypoints, expectedOffRoadSign: -1f);
+            RunNoSteerCurveDriftCheck("CCW_LeftTurn", ccwLeftTurnWaypoints, expectedOffRoadSign: 1f);
+        }
+
+        private void RunNoSteerCurveDriftCheck(string label, Vector2[] waypoints, float expectedOffRoadSign)
+        {
+            var trackGo = Track(new GameObject($"CurveDriftTrack_{label}"));
+            var carGo = Track(new GameObject($"CurveDriftCar_{label}"));
+
+            var def = Track(TrackDefinition.CreateRuntime(
+                $"curve_drift_{label}",
+                label,
+                waypoints,
+                lanes: 4,
+                widthPerLane: 6.0f,
+                mapTheme: null,
+                obstacles: 0));
+            // Ensure default shoulderExtraWidth=4.5m -> MaxOffRoadWidth = 24 + 9 = 33m (half = 16.5m)
+            var track = trackGo.AddComponent<WaypointTrack>();
+            track.ApplyTrackDefinition(def);
+
+            var car = carGo.AddComponent<Car>();
+            var driver = carGo.AddComponent<ScriptedPlayerDriver>();
+            driver.Input = new VehicleInput(1f, 0f, 0f);
+
+            Vector2 dir = track.GetTrackDirection(0);
+            float startHeading = Mathf.Atan2(dir.y, dir.x);
+            Vector2 startPos = track.GetWaypoint(0) + dir * 20f;
+            car.Initialize(driver, startPos, startHeading, track);
+            car.Physics.SetVelocity(dir * 42f);
+
+            float halfRoad = track.TrackWidth * 0.5f;
+            float curveLimit = car.GetCurveDriftOffRoadLimit(track);
+            float maxHalfOffRoad = track.MaxOffRoadWidth * 0.5f;
+            const float dt = 0.02f;
+
+            bool wentOffExpectedSide = false;
+            float peakAbsLat = 0f;
+
+            for (int step = 0; step < 240; step++) // 4.8s through curves with ZERO steering
+            {
+                car.StepPhysics(dt, track);
+                peakAbsLat = Mathf.Max(peakAbsLat, Mathf.Abs(car.LateralOffset));
+                if (!car.IsOnTrack && Mathf.Sign(car.LateralOffset) == Mathf.Sign(expectedOffRoadSign))
+                {
+                    wentOffExpectedSide = true;
+                }
+                Assert.LessOrEqual(Mathf.Abs(car.LateralOffset), curveLimit + 0.15f,
+                    $"[{label}] No-steer curve drift at step {step} exceeded bounded road-edge margin ({curveLimit:F2}m).");
+                Assert.Less(Mathf.Abs(car.LateralOffset), maxHalfOffRoad - 0.5f,
+                    $"[{label}] Bike drifted too far toward outer wall ({maxHalfOffRoad:F2}m) at step {step}.");
+            }
+
+            Assert.IsTrue(wentOffExpectedSide,
+                $"[{label}] Failing to steer into curve must drift bike off-road toward expected outside edge (lat={car.LateralOffset:F2}m).");
+            Assert.IsFalse(car.IsOnTrack,
+                $"[{label}] Bike should stay off-road on the edge without automatic return to asphalt.");
+            Assert.Greater(peakAbsLat, halfRoad,
+                $"[{label}] Peak lateral offset must exceed half road width ({halfRoad:F2}m).");
+
+            // Manual steering back toward the road must return cleanly within <= 1.0s
+            float inwardSteer = -Mathf.Sign(car.LateralOffset);
+            driver.Input = new VehicleInput(1f, 0f, inwardSteer);
+            float returnTime = -1f;
+            for (int step = 0; step < 60; step++)
+            {
+                car.StepPhysics(dt, track);
+                if (car.IsOnTrack)
+                {
+                    returnTime = (step + 1) * dt;
+                    break;
+                }
+            }
+
+            Assert.Greater(returnTime, 0f, $"[{label}] Manual steering back from edge must return to road.");
+            Assert.LessOrEqual(returnTime, 1.0f, $"[{label}] Returning to road took too long ({returnTime:F2}s).");
+        }
+
+        [Test]
+        public void RoadRashCurveHandling_AllMapsHaveBoundedCurvature_AndSteeringIntoCurvesKeepsPlayerOnTrack()
+        {
+            TrackDefinition[] presets =
+            {
+                Track(TrackDefinition.CreateCityMorningPreset(null)),
+                Track(TrackDefinition.CreateCoastalHighwayPreset(null)),
+                Track(TrackDefinition.CreateNeonNightExpressPreset(null)),
+                Track(TrackDefinition.CreateCityDistrictPreset(null))
+            };
+
+            for (int m = 0; m < presets.Length; m++)
+            {
+                TrackDefinition def = presets[m];
+                var trackGo = Track(new GameObject($"BoundedMapTrack_{def.MapId}"));
+                var carGo = Track(new GameObject($"BoundedMapCar_{def.MapId}"));
+
+                var track = trackGo.AddComponent<WaypointTrack>();
+                track.ApplyTrackDefinition(def);
+
+                // 1. Verify curvature along the entire circuit is smoothly bounded
+                float totalLen = track.TotalLength;
+                for (float s = 0f; s < totalLen; s += 4f)
+                {
+                    TrackSample sample = track.SampleAtDistance(s);
+                    Assert.LessOrEqual(Mathf.Abs(sample.curvature), WaypointTrack.MaxRoadCurvature + 0.0001f,
+                        $"Map '{def.MapId}' exceeded MaxRoadCurvature at s={s:F1}m (k={sample.curvature:F4}).");
+                }
+
+                // 2. Verify a player steering into curves stays on-track across corners
+                var car = carGo.AddComponent<Car>();
+                var driver = carGo.AddComponent<ScriptedPlayerDriver>();
+                Vector2 dir0 = track.GetTrackDirection(0);
+                car.Initialize(driver, track.GetWaypoint(0), Mathf.Atan2(dir0.y, dir0.x), track);
+
+                const float dt = 0.02f;
+                for (int step = 0; step < 400; step++) // 8.0s through opening straight and first corners
+                {
+                    TrackSample sample = track.SampleAtDistance(car.TrackDistance);
+                    float steer = Mathf.Clamp(sample.curvature / 0.011f - car.LateralOffset * 0.08f, -1f, 1f);
+                    driver.Input = new VehicleInput(1f, 0f, steer);
+                    car.StepPhysics(dt, track);
+
+                    Assert.IsTrue(car.IsOnTrack,
+                        $"Player steering into curves on '{def.MapId}' left track at step {step} (s={car.TrackDistance:F1}m, lat={car.LateralOffset:F2}m).");
+                }
+
+                Assert.Greater(car.Physics.ForwardSpeed, 25f,
+                    $"Player on '{def.MapId}' should maintain strong forward speed while steering through curves.");
+            }
         }
 
         [Test]

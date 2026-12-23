@@ -27,6 +27,10 @@ namespace RacingGame
     /// </summary>
     public class WaypointTrack : MonoBehaviour
     {
+        public const float MaxRoadCurvature = 0.0175f;
+        public const float CurveChevronThreshold = 0.0085f;
+        private const float CurvatureChordHalfStep = 6f;
+
         [Header("Map Data (TrackDefinition)")]
         [SerializeField] private TrackDefinition trackDefinition;
 
@@ -380,11 +384,12 @@ namespace RacingGame
             Vector2 pos = CatmullRom(p0, p1, p2, p3, t);
             Vector2 tangent = CatmullRomTangent(p0, p1, p2, p3, t).normalized;
 
-            float step = 4f;
-            Vector2 tanNext = SampleTangentRaw(s + step);
-            float angleDiff = SignedAngleRad(tangent, tanNext);
+            Vector2 tanPrev = SampleTangentRaw(s - CurvatureChordHalfStep);
+            Vector2 tanNext = SampleTangentRaw(s + CurvatureChordHalfStep);
+            float angleDiff = SignedAngleRad(tanPrev, tanNext);
             // Positive curvature = right turn (CW), negative = left turn (CCW), matching visual curve projection & chevrons
-            float curvature = -angleDiff / step;
+            float rawCurvature = -angleDiff / (CurvatureChordHalfStep * 2f);
+            float curvature = SoftClampCurvature(rawCurvature, MaxRoadCurvature);
 
             float normalizedS = (s / _totalLength) * Mathf.PI * 2f;
             float elevation = Mathf.Sin(normalizedS * _elevationFrequency) * _elevationAmplitude +
@@ -558,6 +563,15 @@ namespace RacingGame
                 2f * (2f * p0 - 5f * p1 + 4f * p2 - p3) * t +
                 3f * (-p0 + 3f * p1 - 3f * p2 + p3) * t2
             );
+        }
+
+        public static float SoftClampCurvature(float rawCurvature, float maxCurvature = MaxRoadCurvature)
+        {
+            if (maxCurvature <= 0.0001f || Mathf.Abs(rawCurvature) <= 0.00001f)
+            {
+                return 0f;
+            }
+            return maxCurvature * (float)System.Math.Tanh(rawCurvature / maxCurvature);
         }
 
         private static float SignedAngleRad(Vector2 from, Vector2 to)

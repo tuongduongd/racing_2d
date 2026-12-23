@@ -117,7 +117,7 @@ namespace RacingGame
 
             if (gm.IsPlayerFinished())
             {
-                gm.TransitionTo(GameFlowState.Finished);
+                gm.TransitionToStrict(GameFlowState.Finished);
             }
         }
     }

@@ -25,6 +25,8 @@ namespace RacingGame
         public float finishTime;
         public float lastLapTime;
         public float bestLapTime;
+        public float currentDurability;
+        public bool isWrecked;
     }
 
     /// <summary>

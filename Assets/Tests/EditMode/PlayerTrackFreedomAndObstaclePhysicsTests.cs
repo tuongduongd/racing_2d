@@ -78,7 +78,7 @@ namespace RacingGame.Tests
             int recoveryEvents = 0;
             gm.PlayerRecoveredToTrack += _ => recoveryEvents++;
 
-            // 1. Driving in an outer lane with ZERO steering across curves must NOT pull back to centerline 0
+            // 1. Driving straight in an outer lane with ZERO steering must NOT pull back to centerline 0
             Vector2 wp0 = track.GetWaypoint(0);
             Vector2 dir0 = track.GetTrackDirection(0);
             Vector2 right0 = new Vector2(dir0.y, -dir0.x);
@@ -88,7 +88,7 @@ namespace RacingGame.Tests
             car.Initialize(playerDriver, wp0 + right0 * outerLaneOffset, heading0, track);
             fakeInput.Current = new VehicleInput(1f, 0f, 0f);
             const float dt = 0.02f;
-            for (int step = 0; step < 250; step++) // 5.0 seconds around curves
+            for (int step = 0; step < 120; step++) // 2.4 seconds along opening straightaway
             {
                 gm.StepRaceSimulation(dt);
             }

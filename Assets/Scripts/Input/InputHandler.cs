@@ -1,4 +1,6 @@
+using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 
 namespace RacingGame
@@ -18,8 +20,18 @@ namespace RacingGame
         private bool _restartQueued;
         private bool _muteQueued;
 
+        private static bool IsUiTextInputFocused()
+        {
+            EventSystem es = EventSystem.current;
+            if (es == null || es.currentSelectedGameObject == null) return false;
+            TMP_InputField inputField = es.currentSelectedGameObject.GetComponent<TMP_InputField>();
+            return inputField != null && inputField.isFocused;
+        }
+
         private void Update()
         {
+            if (IsUiTextInputFocused()) return;
+
             Keyboard kb = Keyboard.current;
             if (kb == null) return;
 
@@ -31,6 +43,12 @@ namespace RacingGame
 
         public VehicleInput ReadInput()
         {
+            if (IsUiTextInputFocused())
+            {
+                _kickQueued = false;
+                return default;
+            }
+
             Keyboard kb = Keyboard.current;
             if (kb == null)
             {
@@ -56,6 +74,12 @@ namespace RacingGame
 
         public bool WasPausePressed()
         {
+            if (IsUiTextInputFocused())
+            {
+                _pauseQueued = false;
+                return false;
+            }
+
             Keyboard kb = Keyboard.current;
             bool pressed = _pauseQueued || (kb != null && (kb.escapeKey.wasPressedThisFrame || kb.pKey.wasPressedThisFrame));
             _pauseQueued = false;
@@ -64,6 +88,12 @@ namespace RacingGame
 
         public bool WasRestartPressed()
         {
+            if (IsUiTextInputFocused())
+            {
+                _restartQueued = false;
+                return false;
+            }
+
             Keyboard kb = Keyboard.current;
             bool pressed = _restartQueued || (kb != null && kb.rKey.wasPressedThisFrame);
             _restartQueued = false;
@@ -77,6 +107,12 @@ namespace RacingGame
 
         public bool WasMutePressed()
         {
+            if (IsUiTextInputFocused())
+            {
+                _muteQueued = false;
+                return false;
+            }
+
             Keyboard kb = Keyboard.current;
             bool pressed = _muteQueued || (kb != null && kb.mKey.wasPressedThisFrame);
             _muteQueued = false;

@@ -30,6 +30,7 @@ namespace RacingGame
         private MapManager _mapManager;
         private CarUpgradeSystem _standaloneUpgradeSystem;
         private MidRaceSaveService _standaloneMidRaceSaveService;
+        private ILeaderboardService _standaloneLeaderboardService;
         private IInputProvider _standaloneInputProvider;
         private CrtScanlineController _crtController;
 
@@ -38,14 +39,18 @@ namespace RacingGame
         private RectTransform _lobbyHeaderInner;
         private GameObject _skinSelectorPanel;
         private GameObject _garagePanel;
+        private GameObject _leaderboardPanel;
         private Button _outerQuitButtonX;
         private Button _playButton;
         private Button _continueSavedRaceButton;
+        private Button _leaderboardButton;
         private Image _bannerImage;
         private Image _lobbyBackgroundImg;
         private Sprite _generatedBannerSprite;
 
         // Lobby Header & Command Column
+        private TMP_InputField _lobbyNameInput;
+        private Button _lobbySaveNameBtn;
         private TMP_Text _menuStatsText;
         private TMP_Text _menuWinsText;
         private TMP_Text _menuBestTimeText;
@@ -121,6 +126,12 @@ namespace RacingGame
         private float _dispBrakeBar;
         private float _dispGripBar;
 
+        // Leaderboard Modal elements
+        private LeaderboardModalWidgets _leaderboardWidgets;
+        private LeaderboardMode _selectedLeaderboardMode = LeaderboardMode.ClassicRace;
+        private string _selectedLeaderboardMapId = string.Empty;
+        private int _activeLeaderboardRowCount;
+
         private static readonly UpgradeType[] AllUpgradeTypes =
         {
             UpgradeType.Engine,
@@ -180,6 +191,37 @@ namespace RacingGame
         public bool IsSkinSelectorOpen => _skinSelectorPanel != null && _skinSelectorPanel.activeSelf;
         public int UpgradeCardCount => _garageWidgets != null ? _garageWidgets.UpgradeCards.Count : 0;
         public bool IsGarageOpen => _garagePanel != null && _garagePanel.activeSelf;
+        public bool IsLeaderboardOpen => _leaderboardPanel != null && _leaderboardPanel.activeSelf;
+        public Button LeaderboardButton => _leaderboardButton;
+        public TMP_InputField PlayerNameInputField => _lobbyNameInput;
+        public TMP_InputField LeaderboardPlayerNameInputField => _leaderboardWidgets != null ? _leaderboardWidgets.PlayerNameInput : null;
+        public string CurrentPlayerName => ResolvePlayerName();
+        public LeaderboardMode SelectedLeaderboardMode => _selectedLeaderboardMode;
+        public string SelectedLeaderboardMapId => _selectedLeaderboardMapId;
+        public int LeaderboardRowCount => _activeLeaderboardRowCount;
+        public string CurrentLeaderboardRankTitle => _leaderboardWidgets != null && _leaderboardWidgets.RankTitleText != null
+            ? _leaderboardWidgets.RankTitleText.text
+            : string.Empty;
+        public string CurrentLeaderboardRankPointsText => _leaderboardWidgets != null && _leaderboardWidgets.RankPointsText != null
+            ? _leaderboardWidgets.RankPointsText.text
+            : string.Empty;
+
+        public string GetLeaderboardRowText(int index)
+        {
+            if (_leaderboardWidgets == null || index < 0 || index >= _leaderboardWidgets.Rows.Count) return string.Empty;
+            LeaderboardRowWidgets row = _leaderboardWidgets.Rows[index];
+            string main = row.RowText != null ? row.RowText.text : string.Empty;
+            string grade = row.GradeBadgeText != null ? row.GradeBadgeText.text : string.Empty;
+            return string.IsNullOrEmpty(grade) ? main : $"{main}  [{grade}]";
+        }
+
+        public bool IsLeaderboardRowHighlighted(int index)
+        {
+            if (_leaderboardWidgets == null || index < 0 || index >= _leaderboardWidgets.Rows.Count) return false;
+            LeaderboardRowWidgets row = _leaderboardWidgets.Rows[index];
+            return row.RowBg != null && row.RowBg.gameObject.activeSelf &&
+                   row.NewBadgeText != null && row.NewBadgeText.gameObject.activeSelf;
+        }
 
         public bool IsBrowsedMapLocked
         {
@@ -222,6 +264,42 @@ namespace RacingGame
             {
                 RefreshMenuDynamic(force: true);
             }
+        }
+
+        public void BindStandaloneLeaderboardService(ILeaderboardService service)
+        {
+            _standaloneLeaderboardService = service;
+            if (_canvas != null && IsLeaderboardOpen)
+            {
+                RefreshLeaderboardModal();
+            }
+        }
+
+        private ILeaderboardService ResolveLeaderboardService()
+        {
+            if (_gameManager != null)
+            {
+                return _gameManager.LeaderboardService;
+            }
+
+            if (_standaloneLeaderboardService == null)
+            {
+                string path = (isStandaloneLobbyScene || Application.isPlaying)
+                    ? Path.Combine(Application.persistentDataPath, "leaderboard.json")
+                    : string.Empty;
+                var svc = new LeaderboardService(
+                    new FileSaveStorageAdapter(),
+                    new UnityJsonCodec(),
+                    path,
+                    Debug.LogWarning);
+                if (!string.IsNullOrEmpty(path))
+                {
+                    svc.Load();
+                }
+                _standaloneLeaderboardService = svc;
+            }
+
+            return _standaloneLeaderboardService;
         }
 
         private MidRaceSaveService ResolveMidRaceSaveService()
@@ -453,7 +531,7 @@ namespace RacingGame
                 _skinSelectorPanel.SetActive(false);
                 if (_outerQuitButtonX != null)
                 {
-                    bool shouldShowQuit = !IsGarageOpen && (_menuPanel == null || _menuPanel.activeSelf);
+                    bool shouldShowQuit = !IsGarageOpen && !IsLeaderboardOpen && (_menuPanel == null || _menuPanel.activeSelf);
                     _outerQuitButtonX.gameObject.SetActive(shouldShowQuit);
                 }
                 RefreshSkinCards();
@@ -464,9 +542,67 @@ namespace RacingGame
             }
         }
 
+        public void OpenLeaderboardModal()
+        {
+            EnsureBuilt();
+            if (_leaderboardPanel == null) return;
+
+            CommitPendingPlayerNameInputIfDirty(_lobbyNameInput);
+            _selectedLeaderboardMode = SelectedGameMode == GameModeType.WantedPursuit
+                ? LeaderboardMode.WantedPursuit
+                : LeaderboardMode.ClassicRace;
+
+            MapManager mm = ResolveMapManager();
+            if (string.IsNullOrWhiteSpace(_selectedLeaderboardMapId) && mm != null && mm.SelectedMap != null)
+            {
+                _selectedLeaderboardMapId = mm.SelectedMap.MapId;
+            }
+            else if (string.IsNullOrWhiteSpace(_selectedLeaderboardMapId))
+            {
+                _selectedLeaderboardMapId = "city_morning";
+            }
+
+            _leaderboardPanel.SetActive(true);
+            if (_outerQuitButtonX != null) _outerQuitButtonX.gameObject.SetActive(false);
+            RefreshLeaderboardModal();
+        }
+
+        public void CloseLeaderboardModal()
+        {
+            if (_leaderboardPanel == null) return;
+            _leaderboardPanel.SetActive(false);
+            if (_outerQuitButtonX != null)
+            {
+                bool shouldShowQuit = !IsGarageOpen && !IsSkinSelectorOpen && (_menuPanel == null || _menuPanel.activeSelf);
+                _outerQuitButtonX.gameObject.SetActive(shouldShowQuit);
+            }
+        }
+
+        public void SelectLeaderboardMode(LeaderboardMode mode)
+        {
+            _selectedLeaderboardMode = mode;
+            if (IsLeaderboardOpen)
+            {
+                RefreshLeaderboardModal();
+            }
+        }
+
+        public void SelectLeaderboardMap(string mapId)
+        {
+            if (!string.IsNullOrWhiteSpace(mapId))
+            {
+                _selectedLeaderboardMapId = mapId.Trim();
+            }
+            if (IsLeaderboardOpen)
+            {
+                RefreshLeaderboardModal();
+            }
+        }
+
         public void OpenGarageFromLobby()
         {
             EnsureBuilt();
+            CommitPendingPlayerNameInputIfDirty(_lobbyNameInput);
             _confirmResetPending = false;
             if (_gameManager != null)
             {
@@ -519,6 +655,68 @@ namespace RacingGame
 
             SetShopFeedback($"Không đủ xu! Cần {cost:N0} xu.", LobbyUiBuilder.DangerRed);
             return false;
+        }
+
+        public bool SetPlayerNameFromLobby(string rawName)
+        {
+            bool changed;
+            if (_gameManager != null)
+            {
+                changed = _gameManager.SetPlayerName(rawName);
+            }
+            else
+            {
+                CarUpgradeSystem upg = ResolveUpgradeSystem();
+                changed = upg != null && upg.SetPlayerName(rawName, true);
+            }
+
+            string activeName = ResolvePlayerName();
+            SyncNameInputFields(activeName);
+            SetLobbyFeedback($"Đã lưu tên tay đua: {activeName}", LobbyUiBuilder.SuccessGreen);
+            if (IsLeaderboardOpen)
+            {
+                RefreshLeaderboardModal();
+            }
+            return changed;
+        }
+
+        private string ResolvePlayerName()
+        {
+            if (_gameManager != null)
+            {
+                return _gameManager.PlayerName;
+            }
+            CarUpgradeSystem upg = ResolveUpgradeSystem();
+            return upg != null ? upg.PlayerName : ProgressionRuleEngine.DefaultPlayerName;
+        }
+
+        private void SyncNameInputFields(string activeName)
+        {
+            if (_lobbyNameInput != null && !_lobbyNameInput.isFocused)
+            {
+                _lobbyNameInput.SetTextWithoutNotify(activeName);
+            }
+            if (_leaderboardWidgets != null && _leaderboardWidgets.PlayerNameInput != null && !_leaderboardWidgets.PlayerNameInput.isFocused)
+            {
+                _leaderboardWidgets.PlayerNameInput.SetTextWithoutNotify(activeName);
+            }
+        }
+
+        private void SubmitPlayerNameFromInput(TMP_InputField sourceField)
+        {
+            string raw = sourceField != null ? sourceField.text : string.Empty;
+            SetPlayerNameFromLobby(raw);
+        }
+
+        private void CommitPendingPlayerNameInputIfDirty(TMP_InputField sourceField)
+        {
+            if (sourceField == null) return;
+            string current = ResolvePlayerName();
+            string typed = ProgressionRuleEngine.SanitizePlayerName(sourceField.text);
+            if (!string.Equals(typed, current, System.StringComparison.Ordinal))
+            {
+                SetPlayerNameFromLobby(sourceField.text);
+            }
         }
 
         public void SelectLapsFromLobby(int laps)
@@ -741,6 +939,7 @@ namespace RacingGame
 
         private void OnPlayButtonClicked()
         {
+            CommitPendingPlayerNameInputIfDirty(_lobbyNameInput);
             if (IsBrowsedMapLocked)
             {
                 TrackDefinition browsed = BrowsedMap;
@@ -773,6 +972,7 @@ namespace RacingGame
 
         public void TriggerPlay()
         {
+            CommitPendingPlayerNameInputIfDirty(_lobbyNameInput);
             _confirmResetPending = false;
             if (_gameManager == null)
             {
@@ -821,6 +1021,12 @@ namespace RacingGame
                 return;
             }
 
+            if (_leaderboardPanel != null && _leaderboardPanel.activeSelf && escPressed)
+            {
+                CloseLeaderboardModal();
+                return;
+            }
+
             if (_garagePanel != null && _garagePanel.activeSelf && escPressed)
             {
                 CloseGarageToLobby();
@@ -842,7 +1048,7 @@ namespace RacingGame
             if (_gameManager == null)
             {
                 bool showStandaloneGarage = IsGarageOpen;
-                bool showOuterQuit = !showStandaloneGarage && !IsSkinSelectorOpen;
+                bool showOuterQuit = !showStandaloneGarage && !IsSkinSelectorOpen && !IsLeaderboardOpen;
                 if (_menuPanel != null && _menuPanel.activeSelf == showStandaloneGarage)
                 {
                     _menuPanel.SetActive(!showStandaloneGarage);
@@ -867,7 +1073,7 @@ namespace RacingGame
             bool showMenu = state == GameFlowState.MainMenu;
             bool showGarage = state == GameFlowState.UpgradeShop;
 
-            bool showQuitBtn = showMenu && !IsSkinSelectorOpen;
+            bool showQuitBtn = showMenu && !IsSkinSelectorOpen && !IsLeaderboardOpen;
             if (_outerQuitButtonX != null && _outerQuitButtonX.gameObject.activeSelf != showQuitBtn)
             {
                 _outerQuitButtonX.gameObject.SetActive(showQuitBtn);
@@ -879,6 +1085,10 @@ namespace RacingGame
                 if (!showMenu && _skinSelectorPanel != null && _skinSelectorPanel.activeSelf)
                 {
                     _skinSelectorPanel.SetActive(false);
+                }
+                if (!showMenu && _leaderboardPanel != null && _leaderboardPanel.activeSelf)
+                {
+                    _leaderboardPanel.SetActive(false);
                 }
                 if (showMenu)
                 {
@@ -937,6 +1147,7 @@ namespace RacingGame
             {
                 _skinModalWalletText.text = $"{money:N0} xu";
             }
+            SyncNameInputFields(ResolvePlayerName());
 
             GameModeType activeMode = SelectedGameMode;
             bool isWantedMode = activeMode == GameModeType.WantedPursuit;
@@ -1300,7 +1511,7 @@ namespace RacingGame
                     RectTransform playRt = _playButton.GetComponent<RectTransform>();
                     if (playRt != null)
                     {
-                        playRt.sizeDelta = new Vector2(hasSavedRace ? 344f : 548f, 64f);
+                        playRt.sizeDelta = new Vector2(hasSavedRace ? 344f : 548f, 56f);
                     }
                 }
             }
@@ -1490,6 +1701,7 @@ namespace RacingGame
             _canvas = RoadRashUiSprites.CreateOverlayCanvas("GameMenuCanvas", 20);
             BuildMainMenuPanel();
             BuildSkinSelectorPanel();
+            BuildLeaderboardModalPanel();
             BuildGaragePanel();
             BuildOuterQuitButton();
         }
@@ -1562,6 +1774,12 @@ namespace RacingGame
             _bannerImage.raycastTarget = false;
             LobbyUiBuilder.PlaceTopLeft(_bannerImage.rectTransform, 32f, -15f, 108f, 32f);
 
+            _leaderboardButton = LobbyUiBuilder.CreateCyberButton(
+                _lobbyHeaderInner, "LeaderboardBtn", "Bảng xếp hạng",
+                LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.SafetyAmber, LobbyUiBuilder.FontCaption, null, customTmpFont);
+            LobbyUiBuilder.PlaceTopLeft(_leaderboardButton.GetComponent<RectTransform>(), 156f, -11f, 156f, 40f);
+            _leaderboardButton.onClick.AddListener(OpenLeaderboardModal);
+
             Image walletPill = LobbyUiBuilder.CreateCyberPanel(_lobbyHeaderInner, "WalletPill", LobbyUiBuilder.SurfaceContainer);
             LobbyUiBuilder.PlaceTopRight(walletPill.rectTransform, -740f, -11f, 146f, 40f);
             _menuStatsText = LobbyUiBuilder.CreateWalletContent(
@@ -1610,12 +1828,38 @@ namespace RacingGame
             TMP_Text heroTitle = LobbyUiBuilder.CreateTmpText(
                 safeContent, "HeroTitle", bannerTitle, LobbyUiBuilder.FontDisplay, LobbyUiBuilder.TextPrimary,
                 TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(heroTitle.rectTransform, 36f, -80f, 548f, 48f);
+            LobbyUiBuilder.PlaceTopLeft(heroTitle.rectTransform, 36f, -76f, 548f, 42f);
 
             TMP_Text heroSub = LobbyUiBuilder.CreateTmpText(
                 safeContent, "HeroSubtitle", bannerSubtitle, LobbyUiBuilder.FontHeading, LobbyUiBuilder.SafetyAmber,
                 TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(heroSub.rectTransform, 36f, -130f, 548f, 28f);
+            LobbyUiBuilder.PlaceTopLeft(heroSub.rectTransform, 36f, -120f, 548f, 24f);
+
+            Image nameCard = LobbyUiBuilder.CreateCyberPanel(
+                safeContent, "PlayerNameCard", LobbyUiBuilder.SurfaceLow);
+            LobbyUiBuilder.PlaceTopLeft(nameCard.rectTransform, 36f, -152f, 548f, 42f);
+
+            TMP_Text nameCardLbl = LobbyUiBuilder.CreateTmpText(
+                nameCard.transform, "PlayerNameLabel", "Tên tay đua", LobbyUiBuilder.FontCaption,
+                LobbyUiBuilder.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
+            LobbyUiBuilder.PlaceTopLeft(nameCardLbl.rectTransform, 14f, -9f, 104f, 24f);
+
+            _lobbyNameInput = LobbyUiBuilder.CreateCyberInputField(
+                nameCard.transform,
+                "PlayerNameInput",
+                ResolvePlayerName(),
+                "Nhập tên tay đua...",
+                LobbyUiBuilder.FontBody,
+                ProgressionRuleEngine.MaxPlayerNameLength,
+                customTmpFont);
+            LobbyUiBuilder.PlaceTopLeft(_lobbyNameInput.GetComponent<RectTransform>(), 122f, -5f, 304f, 32f);
+            _lobbyNameInput.onSubmit.AddListener(_ => SubmitPlayerNameFromInput(_lobbyNameInput));
+
+            _lobbySaveNameBtn = LobbyUiBuilder.CreateCyberButton(
+                nameCard.transform, "SavePlayerNameBtn", "Lưu tên",
+                LobbyUiBuilder.ElectricCyan, LobbyUiBuilder.OnCyan, LobbyUiBuilder.FontCaption, null, customTmpFont);
+            LobbyUiBuilder.PlaceTopRight(_lobbySaveNameBtn.GetComponent<RectTransform>(), -8f, -5f, 104f, 32f);
+            _lobbySaveNameBtn.onClick.AddListener(() => SubmitPlayerNameFromInput(_lobbyNameInput));
 
             _playButton = LobbyUiBuilder.CreateCyberButton(
                 safeContent,
@@ -1626,7 +1870,7 @@ namespace RacingGame
                 21f,
                 null,
                 customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(_playButton.GetComponent<RectTransform>(), 36f, -176f, 548f, 64f);
+            LobbyUiBuilder.PlaceTopLeft(_playButton.GetComponent<RectTransform>(), 36f, -204f, 548f, 56f);
             _playButton.onClick.AddListener(OnPlayButtonClicked);
 
             _continueSavedRaceButton = LobbyUiBuilder.CreateCyberButton(
@@ -1638,47 +1882,47 @@ namespace RacingGame
                 17f,
                 null,
                 customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(_continueSavedRaceButton.GetComponent<RectTransform>(), 392f, -176f, 192f, 64f);
+            LobbyUiBuilder.PlaceTopLeft(_continueSavedRaceButton.GetComponent<RectTransform>(), 392f, -204f, 192f, 56f);
             _continueSavedRaceButton.onClick.AddListener(OnContinueSavedRaceClicked);
             _continueSavedRaceButton.gameObject.SetActive(false);
 
-            const float actionBtnY = -254f;
+            const float actionBtnY = -270f;
             const float actionBtnW = 174f;
             const float actionBtnGap = 13f;
 
             Button skinModalBtn = LobbyUiBuilder.CreateCyberButton(
                 safeContent, "OpenSkinsBtn", "Chọn xe",
                 LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, LobbyUiBuilder.FontBody, null, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(skinModalBtn.GetComponent<RectTransform>(), 36f, actionBtnY, actionBtnW, 50f);
+            LobbyUiBuilder.PlaceTopLeft(skinModalBtn.GetComponent<RectTransform>(), 36f, actionBtnY, actionBtnW, 46f);
             skinModalBtn.onClick.AddListener(OpenSkinSelector);
 
             Button garageBtn = LobbyUiBuilder.CreateCyberButton(
                 safeContent, "GarageBtn", "Nâng cấp",
                 LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.SafetyAmber, LobbyUiBuilder.FontBody, null, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(garageBtn.GetComponent<RectTransform>(), 36f + (actionBtnW + actionBtnGap), actionBtnY, actionBtnW, 50f);
+            LobbyUiBuilder.PlaceTopLeft(garageBtn.GetComponent<RectTransform>(), 36f + (actionBtnW + actionBtnGap), actionBtnY, actionBtnW, 46f);
             garageBtn.onClick.AddListener(OpenGarageFromLobby);
 
             Button resetBtn = LobbyUiBuilder.CreateCyberButton(
                 safeContent, "ResetBtn", "Đặt lại",
                 new Color(0.28f, 0.14f, 0.15f, 1f), LobbyUiBuilder.TextPrimary, LobbyUiBuilder.FontBody, null, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(resetBtn.GetComponent<RectTransform>(), 36f + 2f * (actionBtnW + actionBtnGap), actionBtnY, actionBtnW, 50f);
+            LobbyUiBuilder.PlaceTopLeft(resetBtn.GetComponent<RectTransform>(), 36f + 2f * (actionBtnW + actionBtnGap), actionBtnY, actionBtnW, 46f);
             _resetBtnLabel = LobbyUiBuilder.GetPrimaryLabel(resetBtn);
             resetBtn.onClick.AddListener(OnResetSaveClicked);
 
             // Race Settings Card (cleanly grouped Mode + Difficulty + Laps)
             Image settingsPanel = LobbyUiBuilder.CreateCyberPanel(
                 safeContent, "RaceSettingsBox", LobbyUiBuilder.SurfaceLow);
-            LobbyUiBuilder.PlaceTopLeft(settingsPanel.rectTransform, 36f, -318f, 548f, 344f);
+            LobbyUiBuilder.PlaceTopLeft(settingsPanel.rectTransform, 36f, -326f, 548f, 336f);
 
             TMP_Text modeHeader = LobbyUiBuilder.CreateTmpText(
                 settingsPanel.transform, "ModeLabel", "Chế độ", LobbyUiBuilder.FontCaption,
                 LobbyUiBuilder.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(modeHeader.rectTransform, 20f, -18f, 240f, 22f);
+            LobbyUiBuilder.PlaceTopLeft(modeHeader.rectTransform, 20f, -14f, 240f, 22f);
 
             _classicModeBtn = LobbyUiBuilder.CreateCyberButton(
                 settingsPanel.transform, "ModeBtn_ClassicRace", "Đua cổ điển",
                 LobbyUiBuilder.ElectricCyan, LobbyUiBuilder.OnCyan, LobbyUiBuilder.FontBody, null, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(_classicModeBtn.GetComponent<RectTransform>(), 20f, -46f, 248f, 44f);
+            LobbyUiBuilder.PlaceTopLeft(_classicModeBtn.GetComponent<RectTransform>(), 20f, -40f, 248f, 42f);
             _classicModeBtnImg = _classicModeBtn.GetComponent<Image>();
             _classicModeBtnLabel = LobbyUiBuilder.GetPrimaryLabel(_classicModeBtn);
             _classicModeBtn.onClick.AddListener(() => SelectGameModeFromLobby(GameModeType.ClassicRace));
@@ -1686,7 +1930,7 @@ namespace RacingGame
             _wantedModeBtn = LobbyUiBuilder.CreateCyberButton(
                 settingsPanel.transform, "ModeBtn_WantedPursuit", "Truy nã đêm",
                 LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, LobbyUiBuilder.FontBody, null, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(_wantedModeBtn.GetComponent<RectTransform>(), 280f, -46f, 248f, 44f);
+            LobbyUiBuilder.PlaceTopLeft(_wantedModeBtn.GetComponent<RectTransform>(), 280f, -40f, 248f, 42f);
             _wantedModeBtnImg = _wantedModeBtn.GetComponent<Image>();
             _wantedModeBtnLabel = LobbyUiBuilder.GetPrimaryLabel(_wantedModeBtn);
             _wantedModeBtn.onClick.AddListener(() => SelectGameModeFromLobby(GameModeType.WantedPursuit));
@@ -1694,23 +1938,23 @@ namespace RacingGame
             TMP_Text diffHeader = LobbyUiBuilder.CreateTmpText(
                 settingsPanel.transform, "DiffLabel", "Độ khó", LobbyUiBuilder.FontCaption,
                 LobbyUiBuilder.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(diffHeader.rectTransform, 20f, -108f, 240f, 22f);
+            LobbyUiBuilder.PlaceTopLeft(diffHeader.rectTransform, 20f, -96f, 240f, 22f);
 
             _diffBtnImgs.Clear();
             _diffBtnLabels.Clear();
-            AddDifficultyButton(settingsPanel.transform, 20f, -136f, 162f, 44f, DifficultyLevel.Easy, "Dễ");
-            AddDifficultyButton(settingsPanel.transform, 193f, -136f, 162f, 44f, DifficultyLevel.Normal, "Vừa");
-            AddDifficultyButton(settingsPanel.transform, 366f, -136f, 162f, 44f, DifficultyLevel.Hard, "Khó");
+            AddDifficultyButton(settingsPanel.transform, 20f, -122f, 162f, 42f, DifficultyLevel.Easy, "Dễ");
+            AddDifficultyButton(settingsPanel.transform, 193f, -122f, 162f, 42f, DifficultyLevel.Normal, "Vừa");
+            AddDifficultyButton(settingsPanel.transform, 366f, -122f, 162f, 42f, DifficultyLevel.Hard, "Khó");
 
             _lapSectionHeader = LobbyUiBuilder.CreateTmpText(
                 settingsPanel.transform, "LapLabel", "Số vòng", LobbyUiBuilder.FontCaption,
                 LobbyUiBuilder.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, customTmpFont);
-            LobbyUiBuilder.PlaceTopLeft(_lapSectionHeader.rectTransform, 20f, -198f, 240f, 22f);
+            LobbyUiBuilder.PlaceTopLeft(_lapSectionHeader.rectTransform, 20f, -178f, 240f, 22f);
 
             _lapButtonsRow = new GameObject("LapButtonsRow");
             _lapButtonsRow.transform.SetParent(settingsPanel.transform, false);
             RectTransform lapRowRt = _lapButtonsRow.AddComponent<RectTransform>();
-            LobbyUiBuilder.PlaceTopLeft(lapRowRt, 20f, -226f, 508f, 44f);
+            LobbyUiBuilder.PlaceTopLeft(lapRowRt, 20f, -204f, 508f, 42f);
 
             _lapBtnImgs.Clear();
             _lapBtnLabels.Clear();
@@ -1720,7 +1964,7 @@ namespace RacingGame
                 Button btn = LobbyUiBuilder.CreateCyberButton(
                     _lapButtonsRow.transform, $"LapBtn_{laps}", $"{laps} vòng",
                     LobbyUiBuilder.SurfaceHigh, LobbyUiBuilder.TextPrimary, LobbyUiBuilder.FontBody, null, customTmpFont);
-                LobbyUiBuilder.PlaceTopLeft(btn.GetComponent<RectTransform>(), i * 130f, 0f, 118f, 44f);
+                LobbyUiBuilder.PlaceTopLeft(btn.GetComponent<RectTransform>(), i * 130f, 0f, 118f, 42f);
                 _lapBtnImgs[laps] = btn.GetComponent<Image>();
                 _lapBtnLabels[laps] = LobbyUiBuilder.GetPrimaryLabel(btn);
                 btn.onClick.AddListener(() => SelectLapsFromLobby(laps));
@@ -1729,7 +1973,7 @@ namespace RacingGame
             Image survivalBadgeBg = LobbyUiBuilder.CreateCyberPanel(
                 settingsPanel.transform, "SurvivalModeBadge", new Color(0.24f, 0.09f, 0.11f, 0.98f), LobbyUiBuilder.DangerRed);
             _survivalModeBadge = survivalBadgeBg.gameObject;
-            LobbyUiBuilder.PlaceTopLeft(survivalBadgeBg.rectTransform, 20f, -226f, 508f, 44f);
+            LobbyUiBuilder.PlaceTopLeft(survivalBadgeBg.rectTransform, 20f, -204f, 508f, 42f);
             _survivalModeBadgeText = LobbyUiBuilder.CreateTmpText(
                 survivalBadgeBg.transform, "SurvivalBadgeText", "CHẾ ĐỘ SINH TỒN (∞)", LobbyUiBuilder.FontBody,
                 LobbyUiBuilder.SafetyAmber, TextAlignmentOptions.Center, FontStyles.Bold, customTmpFont);
@@ -1739,7 +1983,7 @@ namespace RacingGame
             _lobbyFeedbackText = LobbyUiBuilder.CreateTmpText(
                 settingsPanel.transform, "LobbyFeedback", "", LobbyUiBuilder.FontCaption, LobbyUiBuilder.SafetyAmber,
                 TextAlignmentOptions.MidlineLeft, FontStyles.Normal, customTmpFont, wrap: true);
-            LobbyUiBuilder.PlaceTopLeft(_lobbyFeedbackText.rectTransform, 20f, -284f, 508f, 42f);
+            LobbyUiBuilder.PlaceTopLeft(_lobbyFeedbackText.rectTransform, 20f, -260f, 508f, 60f);
             _lobbyFeedbackText.gameObject.SetActive(false);
 
             // 4. Right Column: Active Bike Showcase + Track Selector
@@ -2029,6 +2273,8 @@ namespace RacingGame
                     if (upg != null) upg.ResetProgress();
                     MidRaceSaveService mid = ResolveMidRaceSaveService();
                     if (mid != null) mid.ClearSavedRace();
+                    ILeaderboardService lb = ResolveLeaderboardService();
+                    if (lb != null) lb.ClearAll();
                     MapManager mm = ResolveMapManager();
                     if (mm != null) mm.ResetProgress();
                 }
@@ -2117,6 +2363,219 @@ namespace RacingGame
                 type => TryBuyUpgradeFromGarage(type),
                 customTmpFont);
             _garagePanel = _garageWidgets.RootPanel;
+        }
+
+        private void BuildLeaderboardModalPanel()
+        {
+            _leaderboardWidgets = LobbyUiBuilder.BuildLeaderboardPanel(
+                _canvas.transform,
+                CloseLeaderboardModal,
+                SelectLeaderboardMode,
+                customTmpFont);
+            _leaderboardPanel = _leaderboardWidgets.RootPanel;
+
+            if (_leaderboardWidgets.PlayerNameInput != null)
+            {
+                _leaderboardWidgets.PlayerNameInput.onSubmit.AddListener(_ =>
+                    SubmitPlayerNameFromInput(_leaderboardWidgets.PlayerNameInput));
+            }
+            if (_leaderboardWidgets.SavePlayerNameBtn != null)
+            {
+                _leaderboardWidgets.SavePlayerNameBtn.onClick.AddListener(() =>
+                    SubmitPlayerNameFromInput(_leaderboardWidgets.PlayerNameInput));
+            }
+        }
+
+        private void EnsureLeaderboardMapTabsSynced(MapManager mm)
+        {
+            if (_leaderboardWidgets == null || _leaderboardWidgets.MapTabsContainer == null || mm == null) return;
+
+            bool needsRebuild = _leaderboardWidgets.MapTabs.Count != mm.MapCount;
+            if (!needsRebuild)
+            {
+                for (int i = 0; i < _leaderboardWidgets.MapTabs.Count; i++)
+                {
+                    TrackDefinition def = mm.GetMapAt(i);
+                    if (def == null || _leaderboardWidgets.MapTabs[i].MapId != def.MapId)
+                    {
+                        needsRebuild = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!needsRebuild) return;
+
+            for (int i = _leaderboardWidgets.MapTabsContainer.childCount - 1; i >= 0; i--)
+            {
+                DestroyUnityObject(_leaderboardWidgets.MapTabsContainer.GetChild(i).gameObject);
+            }
+            _leaderboardWidgets.MapTabs.Clear();
+
+            int count = mm.MapCount;
+            if (count <= 0) return;
+
+            const float totalWidth = 800f;
+            const float gap = 8f;
+            float tabWidth = (totalWidth - gap * (count - 1)) / count;
+
+            for (int i = 0; i < count; i++)
+            {
+                TrackDefinition def = mm.GetMapAt(i);
+                if (def == null) continue;
+
+                string mapId = def.MapId;
+                string cleanLabel = LobbyUiBuilder.FormatCleanMapTabLabel(def.DisplayName);
+                MapTabWidgets tab = LobbyUiBuilder.CreateMapTab(
+                    _leaderboardWidgets.MapTabsContainer,
+                    i,
+                    mapId,
+                    cleanLabel,
+                    i * (tabWidth + gap),
+                    tabWidth,
+                    42f,
+                    _ => SelectLeaderboardMap(mapId),
+                    customTmpFont);
+                _leaderboardWidgets.MapTabs.Add(tab);
+            }
+        }
+
+        private void RefreshLeaderboardModal()
+        {
+            if (_leaderboardWidgets == null) return;
+
+            SyncNameInputFields(ResolvePlayerName());
+            MapManager mm = ResolveMapManager();
+            EnsureLeaderboardMapTabsSynced(mm);
+
+            if (string.IsNullOrWhiteSpace(_selectedLeaderboardMapId) && mm != null && mm.SelectedMap != null)
+            {
+                _selectedLeaderboardMapId = mm.SelectedMap.MapId;
+            }
+            else if (string.IsNullOrWhiteSpace(_selectedLeaderboardMapId))
+            {
+                _selectedLeaderboardMapId = "city_morning";
+            }
+
+            bool isClassic = _selectedLeaderboardMode == LeaderboardMode.ClassicRace;
+            if (_leaderboardWidgets.ClassicModeBtnImg != null && _leaderboardWidgets.ClassicModeBtnLabel != null)
+            {
+                _leaderboardWidgets.ClassicModeBtnImg.color = isClassic ? LobbyUiBuilder.ElectricCyan : LobbyUiBuilder.SurfaceHigh;
+                _leaderboardWidgets.ClassicModeBtnLabel.color = isClassic ? LobbyUiBuilder.OnCyan : LobbyUiBuilder.TextPrimary;
+            }
+            if (_leaderboardWidgets.PursuitModeBtnImg != null && _leaderboardWidgets.PursuitModeBtnLabel != null)
+            {
+                _leaderboardWidgets.PursuitModeBtnImg.color = !isClassic ? LobbyUiBuilder.DangerRed : LobbyUiBuilder.SurfaceHigh;
+                _leaderboardWidgets.PursuitModeBtnLabel.color = !isClassic ? Color.white : LobbyUiBuilder.TextPrimary;
+            }
+
+            for (int i = 0; i < _leaderboardWidgets.MapTabs.Count; i++)
+            {
+                MapTabWidgets tab = _leaderboardWidgets.MapTabs[i];
+                bool selected = string.Equals(tab.MapId, _selectedLeaderboardMapId, System.StringComparison.OrdinalIgnoreCase);
+                tab.Bg.color = selected ? LobbyUiBuilder.ElectricCyan : LobbyUiBuilder.SurfaceHigh;
+                tab.Label.color = selected ? LobbyUiBuilder.OnCyan : LobbyUiBuilder.TextPrimary;
+            }
+
+            ILeaderboardService lb = ResolveLeaderboardService();
+            CarUpgradeSystem upg = ResolveUpgradeSystem();
+            ShipperRankInfo rankInfo = ShipperRankCalculator.CalculateCareerRank(
+                upg != null ? upg.RacesWon : 0,
+                upg != null ? upg.RacesPlayed : 0,
+                lb != null ? lb.TotalRecordedRaces : 0,
+                lb != null ? lb.TotalSGradeCount : 0,
+                lb != null ? lb.BestPursuitDistanceMeters : 0f);
+
+            if (_leaderboardWidgets.RankTitleText != null)
+            {
+                _leaderboardWidgets.RankTitleText.text = rankInfo.Title;
+            }
+            if (_leaderboardWidgets.RankPointsText != null)
+            {
+                _leaderboardWidgets.RankPointsText.text = $"{rankInfo.CareerPoints:N0} điểm";
+            }
+
+            if (_leaderboardWidgets.TableHeaderText != null)
+            {
+                _leaderboardWidgets.TableHeaderText.text = isClassic
+                    ? "#<pos=6%>Tay đua<pos=34%>Tổng thời gian<pos=58%>Vòng nhanh<pos=89%>Xếp hạng"
+                    : "#<pos=6%>Tay đua<pos=34%>Quãng đường<pos=58%>Truy nã • Đá<pos=89%>Xếp hạng";
+            }
+
+            IReadOnlyList<HighScoreEntry> entries = lb != null
+                ? lb.GetTopEntries(_selectedLeaderboardMode, _selectedLeaderboardMapId, LeaderboardService.MaxEntriesPerMap)
+                : System.Array.Empty<HighScoreEntry>();
+            string latestId = lb != null ? lb.LatestEntryId : string.Empty;
+
+            _activeLeaderboardRowCount = Mathf.Min(entries.Count, _leaderboardWidgets.Rows.Count);
+            if (_leaderboardWidgets.EmptyStateText != null)
+            {
+                _leaderboardWidgets.EmptyStateText.gameObject.SetActive(_activeLeaderboardRowCount == 0);
+            }
+
+            for (int i = 0; i < _leaderboardWidgets.Rows.Count; i++)
+            {
+                LeaderboardRowWidgets row = _leaderboardWidgets.Rows[i];
+                bool active = i < _activeLeaderboardRowCount;
+                row.RowBg.gameObject.SetActive(active);
+                if (!active) continue;
+
+                HighScoreEntry entry = entries[i];
+                bool isLatest = !string.IsNullOrEmpty(latestId) &&
+                                string.Equals(entry.entryId, latestId, System.StringComparison.Ordinal);
+
+                row.RowBg.color = isLatest
+                    ? new Color(0.08f, 0.25f, 0.30f, 0.98f)
+                    : (i == 0 ? new Color(0.14f, 0.19f, 0.27f, 0.98f) : LobbyUiBuilder.SurfaceContainer);
+
+                if (isClassic)
+                {
+                    string totalStr = RaceHUD.FormatTime(entry.finishTime);
+                    string bestStr = entry.bestLapTime > 0f ? RaceHUD.FormatTime(entry.bestLapTime) : "--:--.--";
+                    row.RowText.text = $"{i + 1}.<pos=6%>{entry.racerName}<pos=34%>{totalStr}<pos=58%>{bestStr}";
+                }
+                else
+                {
+                    int distMeters = Mathf.RoundToInt(Mathf.Max(0f, entry.distanceSurvivedMeters));
+                    int stars = Mathf.Clamp(entry.maxWantedStars, 1, 3);
+                    row.RowText.text = $"{i + 1}.<pos=6%>{entry.racerName}<pos=34%>{distMeters:N0} m<pos=58%>{stars}★ • {entry.policeKicksCount} đá";
+                }
+
+                row.RowText.color = isLatest
+                    ? LobbyUiBuilder.SafetyAmber
+                    : (i == 0 ? LobbyUiBuilder.ElectricCyan : LobbyUiBuilder.TextPrimary);
+
+                if (row.NewBadgeText != null)
+                {
+                    row.NewBadgeText.gameObject.SetActive(isLatest);
+                }
+
+                string grade = string.IsNullOrWhiteSpace(entry.grade) ? "C" : entry.grade.Trim();
+                if (row.GradeBadgeText != null && row.GradeBadgeBg != null)
+                {
+                    row.GradeBadgeText.text = $"Hạng {grade}";
+                    if (grade == "S")
+                    {
+                        row.GradeBadgeBg.color = LobbyUiBuilder.SafetyAmber;
+                        row.GradeBadgeText.color = LobbyUiBuilder.OnAmber;
+                    }
+                    else if (grade == "A")
+                    {
+                        row.GradeBadgeBg.color = LobbyUiBuilder.ElectricCyan;
+                        row.GradeBadgeText.color = LobbyUiBuilder.OnCyan;
+                    }
+                    else if (grade == "B")
+                    {
+                        row.GradeBadgeBg.color = LobbyUiBuilder.SuccessGreen;
+                        row.GradeBadgeText.color = LobbyUiBuilder.OnCyan;
+                    }
+                    else
+                    {
+                        row.GradeBadgeBg.color = LobbyUiBuilder.SurfaceHigh;
+                        row.GradeBadgeText.color = LobbyUiBuilder.TextPrimary;
+                    }
+                }
+            }
         }
 
         private static void DestroyUnityObject(Object obj)

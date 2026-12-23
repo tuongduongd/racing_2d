@@ -8,6 +8,9 @@ namespace RacingGame
     [Serializable]
     public struct PureVehicleStats
     {
+        public const float DefaultMaxDurability = 100f;
+        public const float MinMaxDurability = 20f;
+
         public float mass;
         public float enginePower;
         public float brakePower;
@@ -17,6 +20,7 @@ namespace RacingGame
         public float maxSpeed;
         public float maxReverseSpeed;
         public float turnRate;
+        public float maxDurability;
 
         public static PureVehicleStats Default => new PureVehicleStats
         {
@@ -28,7 +32,8 @@ namespace RacingGame
             rollingResistance = 0.8f,
             maxSpeed = 48f,
             maxReverseSpeed = 8f,
-            turnRate = 2.4f
+            turnRate = 2.4f,
+            maxDurability = DefaultMaxDurability
         };
 
         public PureVehicleStats Sanitize()
@@ -43,6 +48,11 @@ namespace RacingGame
             safe.maxSpeed = CoreMath.Max(10f, safe.maxSpeed);
             safe.maxReverseSpeed = CoreMath.Max(1f, safe.maxReverseSpeed);
             safe.turnRate = CoreMath.Max(0.5f, safe.turnRate);
+            if (CoreMath.Abs(safe.maxDurability) < 0.0001f)
+            {
+                safe.maxDurability = DefaultMaxDurability;
+            }
+            safe.maxDurability = CoreMath.Max(MinMaxDurability, safe.maxDurability);
             return safe;
         }
     }

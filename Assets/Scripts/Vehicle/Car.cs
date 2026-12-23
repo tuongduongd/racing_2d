@@ -19,6 +19,20 @@ namespace RacingGame
 
         [Header("Road Rash Arcade Feel")]
         [SerializeField] private bool enableRoadRashPlayerHandling = true;
+        [SerializeField] private bool enableCurveDrift = true;
+        [SerializeField] private float curveDriftGain = 850f;
+        [SerializeField] private float curveDriftDeadzone = 0.0016f;
+        [SerializeField, Range(0.2f, 0.9f)] private float curveDriftMaxSteerRatio = 0.74f;
+        [SerializeField, Min(1.0f)] private float curveDriftMinOffRoadMargin = 2.4f;
+        [SerializeField, Min(1.5f)] private float curveDriftMaxOffRoadMargin = 3.6f;
+        [SerializeField, Range(0.05f, 0.30f)] private float curveDriftOffRoadWidthRatio = 0.14f;
+
+        [Header("Durability")]
+        [SerializeField] private bool enableDurabilityDamage = true;
+
+        private readonly VehicleDurabilityModel _durability = new VehicleDurabilityModel();
+        private float _wallGrazeDamage = 4f;
+        private float _wallGrazeDamageCooldown;
 
         private Driver _driver;
         private bool _isOnTrack = true;
@@ -56,6 +70,7 @@ namespace RacingGame
         private float _verticalVelocity;
         private bool _hasArcadeFrenetState;
         private float _arcadeLateralVel;
+        private float _lastCurveDriftVel;
         private Vector2 _lastArcadeTangent = Vector2.right;
         private float _hazardSlowTimer;
         private float _hazardSpeedCapMultiplier = 1f;
@@ -81,6 +96,7 @@ namespace RacingGame
         public float TrackDistance => _trackDistance;
         public float LateralOffset => _lateralOffset;
         public float LeanAngle => _leanAngle;
+        public float LastCurveDriftVelocity => _lastCurveDriftVel;
         public VehicleInput LastInput => _lastInput;
 
         public float GetInterpolatedTrackDistance(float alpha, WaypointTrack track)
@@ -155,6 +171,17 @@ namespace RacingGame
         public bool IsObstacleImmune => _obstacleImmunityTimer > 0f;
         public float ObstacleImmunityRemaining => _obstacleImmunityTimer;
         public bool IsHazardSlowed => _hazardSlowTimer > 0f;
+        public VehicleDurabilityModel Durability => _durability;
+        public float CurrentDurability => _durability.Current;
+        public float MaxDurability => _durability.Max;
+        public float NormalizedDurability => _durability.Normalized;
+        public bool IsDurabilityCritical => _durability.IsCritical;
+        public bool IsWrecked => _durability.IsWrecked;
+        public bool DurabilityDamageEnabled
+        {
+            get => enableDurabilityDamage;
+            set => enableDurabilityDamage = value;
+        }
 
         public float GetInterpolatedAirHeight(float alpha)
         {
@@ -167,6 +194,7 @@ namespace RacingGame
             {
                 physics.ConfigureStats(baseStatsAsset.Stats);
             }
+            SyncDurabilityMaxFromStats(resetFull: true);
         }
 
         public void SetBaseStatsAsset(VehicleStatsAsset statsAsset)
@@ -176,6 +204,46 @@ namespace RacingGame
             {
                 physics.ConfigureStats(baseStatsAsset.Stats);
             }
+            SyncDurabilityMaxFromStats(resetFull: true);
+        }
+
+        public void ConfigureWallGrazeDamage(float damage)
+        {
+            _wallGrazeDamage = Mathf.Max(0f, damage);
+        }
+
+        public void SyncDurabilityMaxFromStats(bool resetFull = false)
+        {
+            float maxDur = physics != null && physics.Stats.maxDurability >= PureVehicleStats.MinMaxDurability
+                ? physics.Stats.maxDurability
+                : PureVehicleStats.DefaultMaxDurability;
+            _durability.ConfigureMax(maxDur, resetFull);
+        }
+
+        public bool ApplyDurabilityDamage(float amount)
+        {
+            if (!enableDurabilityDamage) return false;
+            return _durability.ApplyDamage(amount);
+        }
+
+        public bool RepairDurability(float amount)
+        {
+            return _durability.Repair(amount);
+        }
+
+        public void ResetDurabilityFull()
+        {
+            _wallGrazeDamageCooldown = 0f;
+            SyncDurabilityMaxFromStats(resetFull: true);
+        }
+
+        public void RestoreDurabilityState(float currentDurability, bool isWrecked = false)
+        {
+            _wallGrazeDamageCooldown = 0f;
+            float maxDur = physics != null && physics.Stats.maxDurability >= PureVehicleStats.MinMaxDurability
+                ? physics.Stats.maxDurability
+                : PureVehicleStats.DefaultMaxDurability;
+            _durability.RestoreState(currentDurability, maxDur, isWrecked);
         }
 
         public void ConfigureIdentity(bool playerFlag, Color color)
@@ -202,6 +270,7 @@ namespace RacingGame
             _leanAngle = 0f;
             _lastInput = default;
             ResetCombatState();
+            ResetDurabilityFull();
 
             if (_driver != null)
             {
@@ -252,6 +321,7 @@ namespace RacingGame
             {
                 _hasArcadeFrenetState = false;
                 _arcadeLateralVel = 0f;
+                _lastCurveDriftVel = 0f;
                 return;
             }
 
@@ -263,6 +333,7 @@ namespace RacingGame
             _lastArcadeTangent = tan.sqrMagnitude > 0.0001f ? tan.normalized : Vector2.right;
             Vector2 right = new Vector2(_lastArcadeTangent.y, -_lastArcadeTangent.x);
             _arcadeLateralVel = Vector2.Dot(velocity, right);
+            _lastCurveDriftVel = 0f;
             _hasArcadeFrenetState = true;
         }
 
@@ -449,6 +520,7 @@ namespace RacingGame
             _previousAirHeight = 0f;
             _verticalVelocity = 0f;
             _arcadeLateralVel = 0f;
+            _lastCurveDriftVel = 0f;
             _hazardSlowTimer = 0f;
             _hazardSpeedCapMultiplier = 1f;
             _obstacleImmunityTimer = 0f;
@@ -470,6 +542,7 @@ namespace RacingGame
                 if (_hazardSlowTimer <= 0f) _hazardSpeedCapMultiplier = 1f;
             }
             if (_obstacleImmunityTimer > 0f) _obstacleImmunityTimer = Mathf.Max(0f, _obstacleImmunityTimer - dt);
+            if (_wallGrazeDamageCooldown > 0f) _wallGrazeDamageCooldown = Mathf.Max(0f, _wallGrazeDamageCooldown - dt);
             _obstacleImmunityTickedThisStep = true;
 
             _previousPosition = physics.Position;
@@ -639,9 +712,11 @@ namespace RacingGame
 
             _trackDistance = track.WrapDistance(_trackDistance + newForwardSpeed * dt);
 
+            float maxLateral = track.MaxOffRoadWidth * 0.5f;
             float nextLatVel;
             if (_collisionKnockbackTimer > 0f)
             {
+                _lastCurveDriftVel = 0f;
                 // Real Coulomb kinetic tire friction opposing lateral skid: F = mu * m * g => a = mu * g
                 float muKinetic = _isOnTrack ? 0.72f : 0.48f;
                 float frictionDecel = muKinetic * Gravity;
@@ -657,12 +732,23 @@ namespace RacingGame
                 float steerSpeedScale = (Mathf.Abs(newForwardSpeed) > 0.25f || throttle > 0.05f)
                     ? Mathf.Clamp01(Mathf.Abs(newForwardSpeed) / 8f + 0.30f)
                     : 0f;
-                float steerLateralVel = _lastInput.steering * (14.5f * gripFactor) * (_isOnTrack ? 1.0f : 0.85f) * steerSpeedScale;
+                float onRoadMaxSteerLat = 14.5f * gripFactor;
+                float steerLateralVel = _lastInput.steering * onRoadMaxSteerLat * (_isOnTrack ? 1.0f : 0.85f) * steerSpeedScale;
                 if (_hitStaggerTimer > 0f) steerLateralVel *= 0.45f;
 
+                float curveDriftVel = ComputeArcadeCurveDriftVelocity(
+                    sample.curvature,
+                    newForwardSpeed,
+                    _lateralOffset,
+                    halfRoadWidth,
+                    maxLateral,
+                    onRoadMaxSteerLat);
+                _lastCurveDriftVel = curveDriftVel;
+
+                float targetLatVel = steerLateralVel + curveDriftVel;
                 float latBlendRate = _hitStaggerTimer > 0f ? 3.5f : 12.0f;
-                nextLatVel = Mathf.Lerp(_arcadeLateralVel, steerLateralVel, 1f - Mathf.Exp(-latBlendRate * dt));
-                if (Mathf.Abs(_lastInput.steering) < 0.001f && Mathf.Abs(nextLatVel) < 0.005f)
+                nextLatVel = Mathf.Lerp(_arcadeLateralVel, targetLatVel, 1f - Mathf.Exp(-latBlendRate * dt));
+                if (Mathf.Abs(targetLatVel) < 0.001f && Mathf.Abs(nextLatVel) < 0.005f)
                 {
                     nextLatVel = 0f;
                 }
@@ -672,14 +758,19 @@ namespace RacingGame
             _lateralOffset += _arcadeLateralVel * dt;
 
             // Soft outer boundary clamp only (prevents exiting map void; zero inward pull toward centerline)
-            float maxLateral = track.MaxOffRoadWidth * 0.5f;
             if (Mathf.Abs(_lateralOffset) > maxLateral)
             {
                 float sideSign = Mathf.Sign(_lateralOffset);
+                bool hardWallImpact = _arcadeLateralVel * sideSign > 2.0f && Mathf.Abs(newForwardSpeed) > 8f;
                 _lateralOffset = sideSign * maxLateral;
                 if (_arcadeLateralVel * sideSign > 0f)
                 {
                     _arcadeLateralVel = 0f;
+                }
+                if (hardWallImpact && _wallGrazeDamage > 0f && _wallGrazeDamageCooldown <= 0f)
+                {
+                    _wallGrazeDamageCooldown = 0.65f;
+                    ApplyDurabilityDamage(_wallGrazeDamage);
                 }
             }
 
@@ -708,8 +799,83 @@ namespace RacingGame
             }
 
             physics.SetHeading(prevHeading);
-            float headingTilt = -_lastInput.steering * 0.12f * Mathf.Clamp01(Mathf.Abs(newForwardSpeed) / 10f);
+            float speedTiltScale = Mathf.Clamp01(Mathf.Abs(newForwardSpeed) / 10f);
+            float driftYawTilt = Mathf.Clamp(-_lastCurveDriftVel / 140f, -0.07f, 0.07f);
+            float headingTilt = (-_lastInput.steering * 0.12f + driftYawTilt) * speedTiltScale;
             physics.AlignHeadingToward(updatedRoadHeading + headingTilt + _collisionYawOffset, (_collisionKnockbackTimer > 0f ? 16f : 10f) * dt);
+        }
+
+        public float GetCurveDriftOffRoadLimit(WaypointTrack track)
+        {
+            if (track == null) return 0f;
+            float halfRoad = track.TrackWidth * 0.5f;
+            float maxLateral = track.MaxOffRoadWidth * 0.5f;
+            float minMargin = Mathf.Max(1.0f, curveDriftMinOffRoadMargin);
+            float maxMargin = Mathf.Max(minMargin, curveDriftMaxOffRoadMargin);
+            float margin = Mathf.Clamp(track.TrackWidth * Mathf.Clamp(curveDriftOffRoadWidthRatio, 0.05f, 0.30f), minMargin, maxMargin);
+            return Mathf.Min(maxLateral, halfRoad + margin);
+        }
+
+        public float ComputeArcadeCurveDriftVelocity(
+            float curvature,
+            float forwardSpeed,
+            float lateralOffset,
+            float halfRoadWidth,
+            float maxLateral,
+            float onRoadMaxSteerSpeed)
+        {
+            if (!enableCurveDrift)
+            {
+                return 0f;
+            }
+
+            float absCurv = Mathf.Abs(curvature);
+            float deadzone = Mathf.Max(0f, curveDriftDeadzone);
+            if (absCurv <= deadzone || forwardSpeed <= 3.5f)
+            {
+                return 0f;
+            }
+
+            float effectiveCurv = Mathf.Sign(curvature) * (absCurv - deadzone);
+            float speedRatio = Mathf.Clamp(forwardSpeed / 48f, 0f, 1.18f);
+            float rawDrift = -effectiveCurv * Mathf.Max(0f, curveDriftGain) * (0.25f + 0.75f * speedRatio) * speedRatio;
+
+            float maxDriftSpeed = Mathf.Max(0f, onRoadMaxSteerSpeed) * Mathf.Clamp(curveDriftMaxSteerRatio, 0.2f, 0.9f);
+            rawDrift = Mathf.Clamp(rawDrift, -maxDriftSpeed, maxDriftSpeed);
+            if (Mathf.Abs(rawDrift) <= 0.0001f)
+            {
+                return 0f;
+            }
+
+            float driftSign = Mathf.Sign(rawDrift);
+
+            // Never auto-push an already off-road bike back toward the road; player must steer back manually.
+            if (Mathf.Abs(lateralOffset) > halfRoadWidth && lateralOffset * driftSign < 0f)
+            {
+                return 0f;
+            }
+
+            float trackWidth = halfRoadWidth * 2f;
+            float minMargin = Mathf.Max(1.0f, curveDriftMinOffRoadMargin);
+            float maxMargin = Mathf.Max(minMargin, curveDriftMaxOffRoadMargin);
+            float margin = Mathf.Clamp(trackWidth * Mathf.Clamp(curveDriftOffRoadWidthRatio, 0.05f, 0.30f), minMargin, maxMargin);
+            float curveOffRoadLimit = Mathf.Min(maxLateral, halfRoadWidth + margin);
+
+            float outwardOffset = lateralOffset * driftSign;
+            if (outwardOffset >= curveOffRoadLimit)
+            {
+                return 0f;
+            }
+
+            float taper = 1f;
+            if (outwardOffset > halfRoadWidth)
+            {
+                float span = Mathf.Max(0.25f, curveOffRoadLimit - halfRoadWidth);
+                float remaining = Mathf.Clamp01(1f - (outwardOffset - halfRoadWidth) / span);
+                taper = remaining * remaining;
+            }
+
+            return rawDrift * taper;
         }
 
         public void ApplyPhysicalCollisionImpact(
@@ -806,10 +972,17 @@ namespace RacingGame
 
                 bool aiRecovery = _driver != null && _driver.UsesAiOffRoadRecovery;
                 float outwardSpeed = Vector2.Dot(physics.Velocity, right) * sideSign;
+                bool hardWallImpact = outwardSpeed > 2.0f && physics.Speed > 8f;
                 if (outwardSpeed > 0f)
                 {
                     physics.ApplyVelocityImpulse(-right * (outwardSpeed * sideSign * (aiRecovery ? 1.12f : 1.0f)));
                     physics.ScaleVelocity(aiRecovery ? 0.985f : 0.99f);
+                }
+
+                if (hardWallImpact && _wallGrazeDamage > 0f && _wallGrazeDamageCooldown <= 0f)
+                {
+                    _wallGrazeDamageCooldown = 0.65f;
+                    ApplyDurabilityDamage(_wallGrazeDamage);
                 }
 
                 if (aiRecovery)

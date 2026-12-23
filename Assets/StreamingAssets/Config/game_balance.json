@@ -8,7 +8,8 @@
     "rollingResistance": 0.8,
     "maxSpeed": 48.0,
     "maxReverseSpeed": 8.0,
-    "turnRate": 2.4
+    "turnRate": 2.4,
+    "maxDurability": 100.0
   },
   "maxUpgradeLevel": 5,
   "upgradeCostGrowthFactor": 1.5,
@@ -29,5 +30,10 @@
     75
   ],
   "policeEngineBonus": 450.0,
-  "policeGripBonus": 0.8
+  "policeGripBonus": 0.8,
+  "chassisDurabilityPerLevel": 15.0,
+  "solidObstacleDamage": 18.0,
+  "kickDamage": 12.0,
+  "policeKickDamage": 20.0,
+  "wallGrazeDamage": 4.0
 }

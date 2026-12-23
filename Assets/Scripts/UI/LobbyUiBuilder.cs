@@ -28,6 +28,36 @@ namespace RacingGame
         public Button SelectBtn;
     }
 
+    public sealed class LeaderboardRowWidgets
+    {
+        public Image RowBg;
+        public TMP_Text RowText;
+        public TMP_Text NewBadgeText;
+        public Image GradeBadgeBg;
+        public TMP_Text GradeBadgeText;
+    }
+
+    public sealed class LeaderboardModalWidgets
+    {
+        public GameObject RootPanel;
+        public TMP_InputField PlayerNameInput;
+        public Button SavePlayerNameBtn;
+        public TMP_Text RankLabelText;
+        public TMP_Text RankTitleText;
+        public TMP_Text RankPointsText;
+        public Button ClassicModeBtn;
+        public Image ClassicModeBtnImg;
+        public TMP_Text ClassicModeBtnLabel;
+        public Button PursuitModeBtn;
+        public Image PursuitModeBtnImg;
+        public TMP_Text PursuitModeBtnLabel;
+        public RectTransform MapTabsContainer;
+        public readonly List<MapTabWidgets> MapTabs = new List<MapTabWidgets>();
+        public TMP_Text TableHeaderText;
+        public TMP_Text EmptyStateText;
+        public readonly List<LeaderboardRowWidgets> Rows = new List<LeaderboardRowWidgets>(10);
+    }
+
     /// <summary>
     /// Shared uGUI + TextMeshPro UI kit for Lobby, Skin Selector, Garage, Pause, and HUD.
     /// Enforces a unified 4-tier Vietnamese typography hierarchy, restrained contrast-first palette,
@@ -712,6 +742,76 @@ namespace RacingGame
             return btn.GetComponentInChildren<TMP_Text>(true);
         }
 
+        public static TMP_InputField CreateCyberInputField(
+            Transform parent,
+            string name,
+            string initialValue,
+            string placeholderText,
+            float fontSize,
+            int characterLimit,
+            TMP_FontAsset fontOverride = null)
+        {
+            GameObject go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            UnityEngine.UI.Image bg = go.AddComponent<UnityEngine.UI.Image>();
+            bg.sprite = GetCyberPanelSprite();
+            bg.type = UnityEngine.UI.Image.Type.Sliced;
+            bg.color = SurfaceLowest;
+            bg.raycastTarget = true;
+
+            TMP_InputField input = go.AddComponent<TMP_InputField>();
+            input.targetGraphic = bg;
+
+            GameObject textArea = new GameObject("Text Area");
+            textArea.transform.SetParent(go.transform, false);
+            RectTransform textAreaRt = textArea.AddComponent<RectTransform>();
+            StretchFill(textAreaRt, 10f, 3f);
+            textArea.AddComponent<RectMask2D>();
+
+            float safeSize = Mathf.Max(FontCaption, fontSize);
+            TMP_FontAsset resolvedFont = GetTmpFont(fontOverride);
+
+            TMP_Text placeholder = CreateTmpText(
+                textArea.transform,
+                "Placeholder",
+                placeholderText,
+                safeSize,
+                TextMuted,
+                TextAlignmentOptions.MidlineLeft,
+                FontStyles.Normal,
+                resolvedFont);
+            StretchFill(placeholder.rectTransform, 0f, 0f);
+
+            TMP_Text textComp = CreateTmpText(
+                textArea.transform,
+                "Text",
+                string.Empty,
+                safeSize,
+                TextPrimary,
+                TextAlignmentOptions.MidlineLeft,
+                FontStyles.Bold,
+                resolvedFont);
+            StretchFill(textComp.rectTransform, 0f, 0f);
+
+            input.textViewport = textAreaRt;
+            input.textComponent = textComp;
+            input.placeholder = placeholder;
+            if (resolvedFont != null)
+            {
+                input.fontAsset = resolvedFont;
+            }
+            input.pointSize = safeSize;
+            input.characterLimit = Mathf.Max(1, characterLimit);
+            input.lineType = TMP_InputField.LineType.SingleLine;
+            input.contentType = TMP_InputField.ContentType.Standard;
+            input.caretColor = ElectricCyan;
+            input.customCaretColor = true;
+            input.selectionColor = new Color(ElectricCyan.r, ElectricCyan.g, ElectricCyan.b, 0.30f);
+            input.SetTextWithoutNotify(initialValue ?? string.Empty);
+
+            return input;
+        }
+
         public static SkinCardWidgets CreateSkinCard(
             Transform parent,
             DriverBrandSkin brand,
@@ -799,6 +899,183 @@ namespace RacingGame
                 Bg = tabBtn.GetComponent<Image>(),
                 Label = GetPrimaryLabel(tabBtn)
             };
+        }
+
+        public static LeaderboardModalWidgets BuildLeaderboardPanel(
+            Transform canvasTransform,
+            Action onClose,
+            Action<LeaderboardMode> onSelectMode,
+            TMP_FontAsset fontOverride = null)
+        {
+            GameObject root = new GameObject("LeaderboardPanel");
+            root.transform.SetParent(canvasTransform, false);
+            RectTransform rootRt = root.AddComponent<RectTransform>();
+            StretchFill(rootRt);
+
+            Image backdrop = root.AddComponent<Image>();
+            backdrop.color = new Color(0.043f, 0.059f, 0.090f, 0.98f);
+
+            var widgets = new LeaderboardModalWidgets
+            {
+                RootPanel = root
+            };
+
+            Image headerBar = CreateCyberPanel(root.transform, "LeaderboardHeaderBar", SurfaceLowest);
+            PlaceTop(headerBar.rectTransform, 0f, 1280f, 64f);
+            headerBar.rectTransform.anchorMin = new Vector2(0f, 1f);
+            headerBar.rectTransform.anchorMax = new Vector2(1f, 1f);
+            headerBar.rectTransform.sizeDelta = new Vector2(0f, 64f);
+
+            RectTransform headerInner = CreateHeaderInnerContainer(headerBar.transform, "LeaderboardHeaderInner", 1280f, 64f);
+
+            Button backBtn = CreateCyberButton(
+                headerInner, "LeaderboardBackBtn", "← Quay lại",
+                SurfaceHigh, TextPrimary, FontBody, null, fontOverride);
+            PlaceTopLeft(backBtn.GetComponent<RectTransform>(), 32f, -11f, 156f, 42f);
+            backBtn.onClick.AddListener(() => onClose?.Invoke());
+
+            TMP_Text headerTitle = CreateTmpText(
+                headerInner, "LeaderboardTitle", "Bảng xếp hạng",
+                FontModalTitle, TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, fontOverride);
+            PlaceTopLeft(headerTitle.rectTransform, 212f, -12f, 198f, 40f);
+
+            Image namePill = CreateCyberPanel(headerInner, "LeaderboardPlayerNamePill", SurfaceContainer);
+            PlaceTopLeft(namePill.rectTransform, 420f, -11f, 368f, 42f);
+
+            TMP_Text nameLbl = CreateTmpText(
+                namePill.transform, "LbPlayerNameLbl", "Tên:",
+                FontCaption, TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, fontOverride);
+            PlaceTopLeft(nameLbl.rectTransform, 12f, -9f, 42f, 24f);
+
+            widgets.PlayerNameInput = CreateCyberInputField(
+                namePill.transform,
+                "LbPlayerNameInput",
+                ProgressionRuleEngine.DefaultPlayerName,
+                "Nhập tên...",
+                FontCaption,
+                ProgressionRuleEngine.MaxPlayerNameLength,
+                fontOverride);
+            PlaceTopLeft(widgets.PlayerNameInput.GetComponent<RectTransform>(), 56f, -5f, 214f, 32f);
+
+            widgets.SavePlayerNameBtn = CreateCyberButton(
+                namePill.transform, "LbSaveNameBtn", "Lưu",
+                ElectricCyan, OnCyan, FontCaption, null, fontOverride);
+            PlaceTopRight(widgets.SavePlayerNameBtn.GetComponent<RectTransform>(), -6f, -5f, 86f, 32f);
+
+            Image rankPill = CreateCyberPanel(headerInner, "CareerRankPill", SurfaceContainer, SafetyAmber);
+            PlaceTopRight(rankPill.rectTransform, -32f, -11f, 440f, 42f);
+
+            widgets.RankLabelText = CreateTmpText(
+                rankPill.transform, "CareerRankLbl", "Danh hiệu:",
+                FontCaption, TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, fontOverride);
+            PlaceTopLeft(widgets.RankLabelText.rectTransform, 14f, -9f, 84f, 24f);
+
+            widgets.RankTitleText = CreateTmpText(
+                rankPill.transform, "CareerRankTitle", "Tân Binh",
+                FontBody, SafetyAmber, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, fontOverride);
+            PlaceTopLeft(widgets.RankTitleText.rectTransform, 102f, -8f, 218f, 26f);
+
+            widgets.RankPointsText = CreateTmpText(
+                rankPill.transform, "CareerRankPts", "0 điểm",
+                FontCaption, ElectricCyan, TextAlignmentOptions.MidlineRight, FontStyles.Bold, fontOverride);
+            PlaceTopRight(widgets.RankPointsText.rectTransform, -14f, -9f, 106f, 24f);
+
+            RectTransform safeFrame = CreateCenteredSafeFrame(root.transform, "LeaderboardSafeContent", 1280f, 720f);
+
+            // Filter bar (Mode buttons left, Map tabs right)
+            widgets.ClassicModeBtn = CreateCyberButton(
+                safeFrame, "LbModeClassicBtn", "Đua cổ điển",
+                ElectricCyan, OnCyan, FontBody, null, fontOverride);
+            PlaceTopLeft(widgets.ClassicModeBtn.GetComponent<RectTransform>(), 32f, -80f, 184f, 42f);
+            widgets.ClassicModeBtnImg = widgets.ClassicModeBtn.GetComponent<Image>();
+            widgets.ClassicModeBtnLabel = GetPrimaryLabel(widgets.ClassicModeBtn);
+            widgets.ClassicModeBtn.onClick.AddListener(() => onSelectMode?.Invoke(LeaderboardMode.ClassicRace));
+
+            widgets.PursuitModeBtn = CreateCyberButton(
+                safeFrame, "LbModePursuitBtn", "Truy nã đêm",
+                SurfaceHigh, TextPrimary, FontBody, null, fontOverride);
+            PlaceTopLeft(widgets.PursuitModeBtn.GetComponent<RectTransform>(), 226f, -80f, 184f, 42f);
+            widgets.PursuitModeBtnImg = widgets.PursuitModeBtn.GetComponent<Image>();
+            widgets.PursuitModeBtnLabel = GetPrimaryLabel(widgets.PursuitModeBtn);
+            widgets.PursuitModeBtn.onClick.AddListener(() => onSelectMode?.Invoke(LeaderboardMode.WantedPursuit));
+
+            GameObject mapTabsObj = new GameObject("LeaderboardMapTabs");
+            mapTabsObj.transform.SetParent(safeFrame, false);
+            widgets.MapTabsContainer = mapTabsObj.AddComponent<RectTransform>();
+            PlaceTopRight(widgets.MapTabsContainer, -32f, -80f, 800f, 42f);
+
+            // Leaderboard Table Container
+            Image tableBox = CreateCyberPanel(safeFrame, "LeaderboardTableBox", SurfaceLow);
+            PlaceTopLeft(tableBox.rectTransform, 32f, -134f, 1216f, 554f);
+
+            Image tableHeaderBg = CreateCyberPanel(tableBox.transform, "LbTableHeader", SurfaceLowest);
+            PlaceTopLeft(tableHeaderBg.rectTransform, 16f, -14f, 1184f, 34f);
+
+            widgets.TableHeaderText = CreateTmpText(
+                tableHeaderBg.transform, "LbTableHeaderTxt",
+                "#<pos=6%>Tay đua<pos=34%>Tổng thời gian<pos=58%>Vòng nhanh<pos=89%>Xếp hạng",
+                FontCaption, TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, fontOverride);
+            StretchFill(widgets.TableHeaderText.rectTransform, 14f, 2f);
+
+            widgets.EmptyStateText = CreateTmpText(
+                tableBox.transform, "LbEmptyText",
+                "Chưa có kỷ lục cho bản đồ này — hãy hoàn thành một chặng đua!",
+                FontBody, TextMuted, TextAlignmentOptions.Center, FontStyles.Normal, fontOverride, wrap: true);
+            PlaceTop(widgets.EmptyStateText.rectTransform, -240f, 820f, 60f);
+            widgets.EmptyStateText.gameObject.SetActive(false);
+
+            for (int i = 0; i < LeaderboardService.MaxEntriesPerMap; i++)
+            {
+                Image rowBg = CreateCyberPanel(tableBox.transform, $"LbRowBg_{i}", SurfaceContainer);
+                PlaceTopLeft(rowBg.rectTransform, 16f, -56f - i * 48f, 1184f, 42f);
+
+                TMP_Text rowTxt = CreateTmpText(
+                    rowBg.transform, $"LbRowTxt_{i}", "",
+                    FontCaption, TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, fontOverride);
+                PlaceTopLeft(rowTxt.rectTransform, 14f, -6f, 960f, 30f);
+
+                TMP_Text newBadgeTxt = CreateTmpText(
+                    rowBg.transform, $"LbNewBadge_{i}", "★ MỚI",
+                    FontCaption, SafetyAmber, TextAlignmentOptions.Center, FontStyles.Bold, fontOverride);
+                PlaceTopRight(newBadgeTxt.rectTransform, -104f, -6f, 76f, 30f);
+                newBadgeTxt.gameObject.SetActive(false);
+
+                Image gradeBg = CreateCyberPanel(rowBg.transform, $"LbGradeBg_{i}", SurfaceHigh);
+                PlaceTopRight(gradeBg.rectTransform, -14f, -6f, 82f, 30f);
+
+                TMP_Text gradeTxt = CreateTmpText(
+                    gradeBg.transform, $"LbGradeTxt_{i}", "",
+                    FontCaption, ElectricCyan, TextAlignmentOptions.Center, FontStyles.Bold, fontOverride);
+                StretchFill(gradeTxt.rectTransform, 4f, 2f);
+
+                rowBg.gameObject.SetActive(false);
+                widgets.Rows.Add(new LeaderboardRowWidgets
+                {
+                    RowBg = rowBg,
+                    RowText = rowTxt,
+                    NewBadgeText = newBadgeTxt,
+                    GradeBadgeBg = gradeBg,
+                    GradeBadgeText = gradeTxt
+                });
+            }
+
+            root.SetActive(false);
+            return widgets;
+        }
+
+        public static string FormatCleanMapTabLabel(string displayName)
+        {
+            if (string.IsNullOrWhiteSpace(displayName)) return "Đường đua";
+            string clean = displayName
+                .Replace(" Đêm Neon", " Đêm")
+                .Replace(" Neon", string.Empty)
+                .Replace("Neon", string.Empty)
+                .Trim();
+            if (clean.Length > 18)
+            {
+                clean = clean.Substring(0, 17) + "…";
+            }
+            return clean;
         }
 
         public static void StretchFill(RectTransform rt, float padX = 0f, float padY = 0f)

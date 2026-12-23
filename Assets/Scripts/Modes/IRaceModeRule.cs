@@ -11,7 +11,9 @@ namespace RacingGame
         void Tick(float dt);
         bool IsRaceEnded { get; }
         bool IsPlayerVictory { get; }
+        bool IsPlayerWrecked { get; }
         int CalculateRewardMoney(float mapRewardMultiplier);
         void Reset();
+        void UnbindEvents();
     }
 }

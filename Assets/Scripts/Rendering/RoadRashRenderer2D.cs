@@ -422,6 +422,7 @@ namespace RacingGame
             {
                 bool isNightStorm = _gameManager != null && _gameManager.SelectedMode == GameModeType.WantedPursuit;
                 vfxController.SetNightStormActive(isNightStorm);
+                vfxController.SetDamageCriticalActive(playerCar != null && playerCar.IsDurabilityCritical);
                 float speedNorm = Mathf.Clamp01(playerCar.Physics.Speed / Mathf.Max(1f, playerCar.Physics.MaxSpeed));
                 bool isRacing = _gameManager == null || _gameManager.CurrentFlowState == GameFlowState.Racing;
                 Vector3 tirePos = _bikeRenderer != null
@@ -1204,7 +1205,7 @@ namespace RacingGame
                         PlaceProp(propIdx++, leftTallKind, poleX, s.screenY + s.scale * 0.14f, s.scale * 1.45f, baseOrder + 1, tint);
                     }
 
-                    if (Mathf.Abs(s.curvature) > 0.012f && (slot9 % 2) == 0)
+                    if (Mathf.Abs(s.curvature) > WaypointTrack.CurveChevronThreshold && (slot9 % 2) == 0)
                     {
                         bool rightTurn = s.curvature > 0f;
                         RoadsidePropKind signKind = rightTurn ? RoadsidePropKind.ChevronRight : RoadsidePropKind.ChevronLeft;

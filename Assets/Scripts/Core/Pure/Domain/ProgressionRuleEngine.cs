@@ -11,6 +11,8 @@ namespace RacingGame
     {
         public const int DefaultMaxUpgradeLevel = 5;
         public const int MaxHighScoresStored = 15;
+        public const string DefaultPlayerName = "Bạn";
+        public const int MaxPlayerNameLength = 18;
 
         private readonly ISaveStorage _storage;
         private readonly IJsonCodec _jsonCodec;
@@ -25,6 +27,7 @@ namespace RacingGame
         public int MaxUpgradeLevel => _balanceConfig.maxUpgradeLevel;
         public float CostGrowthFactor => _balanceConfig.upgradeCostGrowthFactor;
 
+        public string PlayerName => SanitizePlayerName(_data.playerName);
         public int Money => _data.money;
         public int RacesPlayed => _data.racesPlayed;
         public int RacesWon => _data.racesWon;
@@ -56,6 +59,59 @@ namespace RacingGame
         public void SetBaseStats(in PureVehicleStats baseStats)
         {
             _baseStats = baseStats.Sanitize();
+        }
+
+        public bool SetPlayerName(string rawName, bool saveImmediately = true)
+        {
+            string sanitized = SanitizePlayerName(rawName);
+            bool changed = !string.Equals(_data.playerName, sanitized, StringComparison.Ordinal);
+            _data.playerName = sanitized;
+            if (saveImmediately)
+            {
+                Save();
+            }
+            return changed;
+        }
+
+        public static string SanitizePlayerName(string rawName)
+        {
+            if (string.IsNullOrWhiteSpace(rawName))
+            {
+                return DefaultPlayerName;
+            }
+
+            var sb = new System.Text.StringBuilder(CoreMath.Clamp(rawName.Length, 1, MaxPlayerNameLength));
+            bool lastWasSpace = true;
+
+            for (int i = 0; i < rawName.Length; i++)
+            {
+                char ch = rawName[i];
+                if (char.IsControl(ch) || ch == '<' || ch == '>')
+                {
+                    continue;
+                }
+
+                if (char.IsWhiteSpace(ch))
+                {
+                    if (!lastWasSpace)
+                    {
+                        sb.Append(' ');
+                        lastWasSpace = true;
+                    }
+                    continue;
+                }
+
+                sb.Append(ch);
+                lastWasSpace = false;
+
+                if (sb.Length >= MaxPlayerNameLength)
+                {
+                    break;
+                }
+            }
+
+            string result = sb.ToString().Trim();
+            return string.IsNullOrEmpty(result) ? DefaultPlayerName : result;
         }
 
         public void ApplyBalanceConfig(GameBalanceConfig config)
@@ -170,7 +226,7 @@ namespace RacingGame
             _data.highScores.Add(new HighScoreEntry
             {
                 mapId = mapId.Trim(),
-                racerName = string.IsNullOrWhiteSpace(racerName) ? "Bạn" : racerName.Trim(),
+                racerName = SanitizePlayerName(racerName),
                 finishTime = finishTime,
                 totalLaps = CoreMath.Max(1, totalLaps),
                 difficulty = difficulty.ToString(),
@@ -211,6 +267,7 @@ namespace RacingGame
             provider = new BrakesUpgradeDecorator(provider, GetLevel(UpgradeType.Brakes), _balanceConfig.brakePowerPerLevel);
             provider = new GripUpgradeDecorator(provider, GetLevel(UpgradeType.Grip), _balanceConfig.gripPerLevel);
             provider = new WeightReductionDecorator(provider, GetLevel(UpgradeType.WeightReduction), _balanceConfig.weightReductionPerLevel);
+            provider = new ChassisDurabilityDecorator(provider, GetLevel(UpgradeType.WeightReduction), _balanceConfig.chassisDurabilityPerLevel);
             return provider;
         }
 
@@ -238,7 +295,7 @@ namespace RacingGame
                 UpgradeType.Engine => $"+{_balanceConfig.enginePowerPerLevel:0} công suất, +{_balanceConfig.maxSpeedPerLevel:0.#} tốc độ/cấp",
                 UpgradeType.Brakes => $"+{_balanceConfig.brakePowerPerLevel:0} lực phanh/cấp",
                 UpgradeType.Grip => $"+{_balanceConfig.gripPerLevel:0.#} độ bám đường/cấp",
-                UpgradeType.WeightReduction => $"-{_balanceConfig.weightReductionPerLevel:0} kg trọng lượng/cấp",
+                UpgradeType.WeightReduction => $"-{_balanceConfig.weightReductionPerLevel:0} kg, +{_balanceConfig.chassisDurabilityPerLevel:0} độ bền/cấp",
                 _ => string.Empty
             };
         }
@@ -414,6 +471,7 @@ namespace RacingGame
 
         private void ClampLoadedLevels()
         {
+            _data.playerName = SanitizePlayerName(_data.playerName);
             _data.money = CoreMath.Max(0, _data.money);
             _data.engineLevel = CoreMath.Clamp(_data.engineLevel, 0, MaxUpgradeLevel);
             _data.brakesLevel = CoreMath.Clamp(_data.brakesLevel, 0, MaxUpgradeLevel);

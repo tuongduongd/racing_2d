@@ -9,6 +9,15 @@ namespace RacingGame
     /// </summary>
     public sealed class RaceCombatSystem : IRaceCombatService
     {
+        private float _kickDamage = 12f;
+        private float _policeKickDamage = 20f;
+
+        public void ConfigureKickDamage(float kickDamage, float policeKickDamage)
+        {
+            _kickDamage = Mathf.Max(0f, kickDamage);
+            _policeKickDamage = Mathf.Max(0f, policeKickDamage);
+        }
+
         public void ResolveVehicleCollisions(
             IReadOnlyList<Car> allCars,
             float bikeCollisionRadius,
@@ -101,7 +110,15 @@ namespace RacingGame
             float lateralImpulse,
             out Vector2 hitPos)
         {
-            return TryResolveKickHitStatic(attacker, allCars, forwardReach, lateralReach, lateralImpulse, out hitPos);
+            return TryResolveKickHitStatic(
+                attacker,
+                allCars,
+                forwardReach,
+                lateralReach,
+                lateralImpulse,
+                out hitPos,
+                _kickDamage,
+                _policeKickDamage);
         }
 
         private static bool CanAttackTarget(Car attacker, Car target)
@@ -168,7 +185,9 @@ namespace RacingGame
             float forwardReach,
             float lateralReach,
             float lateralImpulse,
-            out Vector2 hitPos)
+            out Vector2 hitPos,
+            float kickDamage = 12f,
+            float policeKickDamage = 20f)
         {
             hitPos = Vector2.zero;
             if (attacker == null || allCars == null || !attacker.IsKicking || attacker.HasKickHitThisSwing) return null;
@@ -203,6 +222,12 @@ namespace RacingGame
 
             Vector2 impulse = right * (attacker.KickDirection * lateralImpulse);
             bestTarget.ReceiveKick(attacker.KickDirection, impulse, 0.45f);
+            bool attackerIsPolice = attacker.Driver is PoliceRacerDriver;
+            float dmg = attackerIsPolice ? policeKickDamage : kickDamage;
+            if (dmg > 0f)
+            {
+                bestTarget.ApplyDurabilityDamage(dmg);
+            }
             attacker.ApplyCollisionPush(Vector2.zero, -right * (attacker.KickDirection * 2.4f));
             attacker.MarkKickHit();
 

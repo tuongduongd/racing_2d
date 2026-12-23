@@ -109,7 +109,7 @@ namespace RacingGame
                     });
 
                     // Bên phải đường
-                    if ((slot % 2) == 0 || isCrosswalkApproach || Mathf.Abs(sample.curvature) > 0.012f)
+                    if ((slot % 2) == 0 || isCrosswalkApproach || Mathf.Abs(sample.curvature) > WaypointTrack.CurveChevronThreshold)
                     {
                         RoadsidePropKind rightKind = isCrosswalkApproach
                             ? RoadsidePropKind.TrafficLight
@@ -164,7 +164,7 @@ namespace RacingGame
             System.Random rng)
         {
             // Khúc cua gắt ưu tiên đặt biển mũi tên cảnh báo ở mép ngoài cua
-            if (Mathf.Abs(curvature) > 0.012f && (slotIndex % 2) == 0)
+            if (Mathf.Abs(curvature) > WaypointTrack.CurveChevronThreshold && (slotIndex % 2) == 0)
             {
                 bool rightTurn = curvature > 0f;
                 if ((rightTurn && isLeft) || (!rightTurn && !isLeft))
@@ -197,7 +197,7 @@ namespace RacingGame
         public static RoadsidePropKind ChooseZoneProp(int zone, bool isLeft, int slotIndex, float curvature, System.Random rng)
         {
             // Khúc cua gắt ưu tiên đặt biển mũi tên cảnh báo ở mép ngoài cua
-            if (Mathf.Abs(curvature) > 0.012f && (slotIndex % 2) == 0)
+            if (Mathf.Abs(curvature) > WaypointTrack.CurveChevronThreshold && (slotIndex % 2) == 0)
             {
                 bool rightTurn = curvature > 0f;
                 if ((rightTurn && isLeft) || (!rightTurn && !isLeft))

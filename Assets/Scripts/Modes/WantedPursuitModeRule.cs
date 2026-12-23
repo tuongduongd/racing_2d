@@ -10,6 +10,7 @@ namespace RacingGame
     {
         public bool IsBusted;
         public bool IsDefeatedByKicks;
+        public bool IsWrecked;
         public float DistanceSurvivedMeters;
         public float SurvivalTimeSeconds;
         public int MaxWantedLevel;
@@ -58,6 +59,7 @@ namespace RacingGame
         private Vector2 _lastWorldPosition;
         private float _lastTrackDistance;
         private bool _subscribedToKickEvent;
+        private Car _boundDurabilityCar;
 
         public GameModeType ModeType => GameModeType.WantedPursuit;
         public float DistanceSurvivedMeters { get; private set; }
@@ -66,6 +68,7 @@ namespace RacingGame
         public int PoliceHitsTaken { get; private set; }
         public int MaxPoliceHitsAllowed { get; private set; } = DefaultMaxPoliceHitsTaken;
         public bool IsDefeatedByPoliceKicks { get; private set; }
+        public bool IsPlayerWrecked { get; private set; }
         public float BonusWantedMeters { get; private set; }
         public float EffectiveWantedDistance => DistanceSurvivedMeters + BonusWantedMeters;
         public int WantedLevel { get; private set; } = 1;
@@ -115,6 +118,11 @@ namespace RacingGame
             _gm = gm;
             _track = track;
             _playerCar = playerCar != null ? playerCar : (gm != null ? gm.PlayerCar : null);
+            if (_playerCar != null)
+            {
+                _boundDurabilityCar = _playerCar;
+                _boundDurabilityCar.Durability.VehicleWrecked += OnPlayerVehicleWrecked;
+            }
             if (gm != null)
             {
                 if (gm.PoliceController != null) _policeController = gm.PoliceController;
@@ -139,6 +147,7 @@ namespace RacingGame
             PoliceKicksCount = 0;
             PoliceHitsTaken = 0;
             IsDefeatedByPoliceKicks = false;
+            IsPlayerWrecked = false;
             BonusWantedMeters = 0f;
             WantedLevel = 1;
             MaxWantedLevelReached = 1;
@@ -307,12 +316,13 @@ namespace RacingGame
             }
         }
 
-        private void TriggerPursuitDefeat(bool defeatedByKicks)
+        private void TriggerPursuitDefeat(bool defeatedByKicks, bool wrecked = false)
         {
             if (IsRaceEnded) return;
 
-            IsPlayerBusted = true;
-            IsDefeatedByPoliceKicks = defeatedByKicks;
+            IsPlayerWrecked = wrecked;
+            IsPlayerBusted = !wrecked;
+            IsDefeatedByPoliceKicks = !wrecked && defeatedByKicks;
             IsRaceEnded = true;
             IsPlayerVictory = false;
 
@@ -325,8 +335,9 @@ namespace RacingGame
             int reward = CalculateRewardMoney(rewardMult);
             PursuitEnded?.Invoke(new PursuitResult
             {
-                IsBusted = true,
-                IsDefeatedByKicks = defeatedByKicks,
+                IsBusted = !wrecked,
+                IsDefeatedByKicks = !wrecked && defeatedByKicks,
+                IsWrecked = wrecked,
                 DistanceSurvivedMeters = DistanceSurvivedMeters,
                 SurvivalTimeSeconds = SurvivalTimeSeconds,
                 MaxWantedLevel = MaxWantedLevelReached,
@@ -336,6 +347,11 @@ namespace RacingGame
                 MaxPoliceHitsAllowed = MaxPoliceHitsAllowed,
                 RewardMoney = reward
             });
+        }
+
+        private void OnPlayerVehicleWrecked()
+        {
+            TriggerPursuitDefeat(defeatedByKicks: false, wrecked: true);
         }
 
         private float ResolveClosestPoliceDistance()
@@ -381,8 +397,13 @@ namespace RacingGame
             }
         }
 
-        private void UnbindEvents()
+        public void UnbindEvents()
         {
+            if (_boundDurabilityCar != null)
+            {
+                _boundDurabilityCar.Durability.VehicleWrecked -= OnPlayerVehicleWrecked;
+                _boundDurabilityCar = null;
+            }
             if (_subscribedToKickEvent && _gm != null)
             {
                 _gm.RacerKicked -= OnRacerKicked;

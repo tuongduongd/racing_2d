@@ -43,6 +43,7 @@ namespace RacingGame
         public float MaxSpeed => stats.maxSpeed;
         public float MaxReverseSpeed => stats.maxReverseSpeed;
         public float TurnRate => stats.turnRate;
+        public float MaxDurability => stats.maxDurability;
 
         public Vector2 Forward => new Vector2(Mathf.Cos(heading), Mathf.Sin(heading));
         public Vector2 Right => new Vector2(Mathf.Sin(heading), -Mathf.Cos(heading));

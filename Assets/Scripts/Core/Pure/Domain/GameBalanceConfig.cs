@@ -29,6 +29,12 @@ namespace RacingGame
         public float policeEngineBonus = 450f;
         public float policeGripBonus = 0.8f;
 
+        public float chassisDurabilityPerLevel = 15f;
+        public float solidObstacleDamage = 18f;
+        public float kickDamage = 12f;
+        public float policeKickDamage = 20f;
+        public float wallGrazeDamage = 4f;
+
         public static GameBalanceConfig CreateDefault()
         {
             return new GameBalanceConfig();
@@ -61,6 +67,11 @@ namespace RacingGame
 
             policeEngineBonus = CoreMath.Max(0f, policeEngineBonus);
             policeGripBonus = CoreMath.Max(0f, policeGripBonus);
+            chassisDurabilityPerLevel = CoreMath.Clamp(chassisDurabilityPerLevel, 0f, 100f);
+            solidObstacleDamage = CoreMath.Clamp(solidObstacleDamage, 0f, 100f);
+            kickDamage = CoreMath.Clamp(kickDamage, 0f, 100f);
+            policeKickDamage = CoreMath.Clamp(policeKickDamage, 0f, 100f);
+            wallGrazeDamage = CoreMath.Clamp(wallGrazeDamage, 0f, 100f);
             return this;
         }
 
@@ -81,6 +92,21 @@ namespace RacingGame
             if (defaultVehicleStats.maxSpeed < 10f || defaultVehicleStats.mass < 50f)
             {
                 throw new InvalidTrackConfigurationException(sourceIdentifier, "defaultVehicleStats contains non-physical values.");
+            }
+            if (defaultVehicleStats.maxDurability < 0f ||
+                (defaultVehicleStats.maxDurability > 0f && defaultVehicleStats.maxDurability < PureVehicleStats.MinMaxDurability))
+            {
+                throw new InvalidTrackConfigurationException(
+                    sourceIdentifier,
+                    $"defaultVehicleStats.maxDurability '{defaultVehicleStats.maxDurability}' must be >= {PureVehicleStats.MinMaxDurability}.");
+            }
+            if (chassisDurabilityPerLevel < 0f ||
+                solidObstacleDamage < 0f ||
+                kickDamage < 0f ||
+                policeKickDamage < 0f ||
+                wallGrazeDamage < 0f)
+            {
+                throw new InvalidTrackConfigurationException(sourceIdentifier, "Durability and damage config values must be non-negative.");
             }
         }
 
